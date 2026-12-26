@@ -107,7 +107,7 @@ async function load() {
 function neededSymbols() {
   const s = new Set(), used = new Set(RAW.trades.map(t => t.ikey)), curs = new Set();
   RAW.instruments.forEach(i => { if (used.has(i.key) && i.yahoo) s.add(i.yahoo); if (i.currency) curs.add(i.currency); });
-  s.add(SETTINGS.benchmark || PP.defaults.benchmark);
+  s.add(SETTINGS.benchmark || PP.defaults.benchmark); PP.universes.forEach(([y]) => s.add(y));
   RAW.trades.forEach(t => t.currency && curs.add(t.currency));
   RAW.cash.forEach(c => c.currency && curs.add(c.currency));
   Object.values(PRICES).forEach(p => p.currency && curs.add(p.currency));
@@ -266,6 +266,7 @@ const CTX = {
   toast,
   priceErr: () => PRICE_ERR,
   settings: () => SETTINGS,
+  prices: () => PRICES,
   async saveNote(id, note) {
     if (MOCK) return;
     const { error } = await sb.from("pp_cash").update({ note: note || null }).eq("ext_id", id);
@@ -411,221 +412,149 @@ const SYMCOL = {}; [...POS].sort((a,b)=>a.first<b.first?-1:a.first>b.first?1:0).
 const symc = k => SYMCOL[k]||"var(--neutral)";
 
 /* =====================================================================
-   HERO
+   VERDIEPING (lab.js) EN GEDEELDE HULPJES
    ===================================================================== */
-const HERO = { r:"ALL", dep:true, bm:true };
+const A = LAB.run(PF, CTX.prices());
+const RISK = Object.fromEntries(A.risk.map(r=>[r.key,r])), PICK = Object.fromEntries(A.picks.map(p=>[p.key,p]));
+const nm = k => (POS.find(p=>p.key===k)||{}).name||k;
+// tekst met *nadruk*, veilig opgebouwd (nooit innerHTML met namen uit je exports)
+function rich(tag,cls,txt){ const e=h(tag,cls); String(txt).split("*").forEach((t,k)=>e.append(k%2?h("b",null,t):document.createTextNode(t))); return e; }
+function logo(sym,cls){ const e=h("span","logo"+(cls?" "+cls:"")), p=(window.LOGOS||{})[sym]; if(p){ const v=s("svg",{viewBox:"0 0 24 24",width:16,height:16,"aria-hidden":"true"}); v.append(s("path",{d:p},"fill:currentColor")); e.append(v); } else e.textContent=sym.slice(0,4); return e; }
+// sterkleuren: van koel blauw-wit naar gloeiend, op volgorde van grootte
+const TEMP=[[255,122,69],[255,160,92],[255,199,140],[255,228,196],[238,240,246],[206,218,248],[170,192,245],[132,160,232],[100,128,205],[76,100,170]];
+const temp=(k,n)=>{ const x=n<2?0:k/(n-1)*(TEMP.length-1), i=Math.min(TEMP.length-2,Math.floor(x)), f=x-i; return `rgb(${TEMP[i].map((v,c)=>Math.round(v+(TEMP[i+1][c]-v)*f))})`; };
+function spk(a,w,hh,c){ const mn=Math.min(...a), mx=Math.max(...a), n=a.length, sv=s("svg",{viewBox:`0 0 ${w} ${hh}`,preserveAspectRatio:"none",class:"spk","aria-hidden":"true"}); let d=""; a.forEach((v,i)=>d+=(i?"L":"M")+(i/(n-1)*w).toFixed(1)+","+(hh-2-(v-mn)/((mx-mn)||1)*(hh-5)).toFixed(1)); const id="g"+Math.random().toString(36).slice(2,8); const df=s("defs"), lg=s("linearGradient",{id,x1:0,y1:0,x2:0,y2:1}); lg.append(s("stop",{offset:0},`stop-color:${c};stop-opacity:.32`),s("stop",{offset:1},`stop-color:${c};stop-opacity:0`)); df.append(lg); sv.append(df,s("path",{d:d+`L${w},${hh}L0,${hh}Z`,fill:`url(#${id})`}),s("path",{d,fill:"none","vector-effect":"non-scaling-stroke"},`stroke:${c};stroke-width:1.2`)); return sv; }
+const every=(a,n)=>{ const st=Math.max(1,Math.floor(a.length/n)), o=a.filter((_,i)=>i%st===0); if(o[o.length-1]!==a[a.length-1]) o.push(a[a.length-1]); return o; };
+
+/* =====================================================================
+   HERO: je vermogen als horizon
+   ===================================================================== */
+const HERO = { r:"ALL", dep:true, bm:true, map:null, run:0 };
 function rStart(r){
   if(r==="ALL") return 0;
   const d=new Date(TODAY);
-  if(r==="1M") d.setMonth(d.getMonth()-1); else if(r==="3M") d.setMonth(d.getMonth()-3); else if(r==="1J") d.setFullYear(d.getFullYear()-1);
+  if(r==="1W") d.setDate(d.getDate()-7); else if(r==="1M") d.setMonth(d.getMonth()-1); else if(r==="3M") d.setMonth(d.getMonth()-3); else if(r==="1J") d.setFullYear(d.getFullYear()-1);
   else if(r==="YTD") return iOf(`${Y-1}-12-31`);
   return Math.max(0,Math.round((d-START)/DAY));
 }
-const R_LBL={ "1M":"afgelopen maand","3M":"afgelopen 3 maanden","YTD":"dit jaar","1J":"afgelopen jaar","ALL":"sinds je start" };
+const R_LBL={ "1W":"deze week","1M":"afgelopen maand","3M":"afgelopen 3 maanden","YTD":"dit jaar","1J":"afgelopen jaar","ALL":"sinds je start" };
 function setBig(el,v){ const whole=Math.floor(Math.abs(v)), c=Math.round((Math.abs(v)-whole)*100);
-  el.replaceChildren(document.createTextNode((v<0?"−":"")+"€"+nf(whole,0))); const sp=h("span","cents",","+String(c===100?99:c).padStart(2,"0")); el.append(sp); }
+  el.replaceChildren(document.createTextNode((v<0?"−":"")+"€"+nf(whole,0))); el.append(h("span","cents",","+String(c===100?99:c).padStart(2,"0"))); }
 function heroAt(i, animate){
   const i0=rStart(HERO.r);
-  if(animate) countUp($("heroBig"),V[i],v=>{ setBig($("heroBig"),v); return $("heroBig").textContent; }); else setBig($("heroBig"),V[i]);
-  $("heroWhen").textContent = i===LAST ? "· vandaag" : "· "+fD(i);
-  const g=V[i]-DEP[i], gp=DEP[i]?g/DEP[i]*100:0;
-  const pg=$("heroGain"); pg.className="pill "+dirc(g); pg.textContent=`${arrow(g)} ${seur(g)} (${spct(gp)})`;
-  pg.title="Totale winst: waarde min alles wat je hebt ingelegd";
-  const pr=$("heroPeriod"); pr.replaceChildren();
-  if(HERO.r==="ALL"){ if(i===LAST) pr.append(h("span",null,`${pct(PF.stats.xirr)} per jaar`)); }
-  else if(i>i0){ const pgain=(V[i]-V[i0])-(DEP[i]-DEP[i0]), tw=(IDX[i]/IDX[i0]-1)*100;
-    const a=h("span",dirc(pgain),`${seur(pgain)} (${spct(tw)})`); a.style.fontWeight=600; pr.append(a, document.createTextNode(" "+(i===LAST?R_LBL[HERO.r]:"in deze periode"))); }
-  pr.append(h("span","muted",` · ingelegd ${eur(DEP[i])}`));
+  const run=++HERO.run; if(animate&&!matchMedia("(prefers-reduced-motion: reduce)").matches){ const t0=performance.now(), f=t=>{ if(run!==HERO.run) return; const p=Math.max(0,Math.min(1,(t-t0)/1300)); setBig($("heroBig"),V[i]*(1-Math.pow(1-p,4))); if(p<1) requestAnimationFrame(f); }; f(t0); } else setBig($("heroBig"),V[i]);
+  $("heroWhen").textContent = i===LAST ? "Je vermogen vandaag" : "Je vermogen op "+fD(i);
+  const all=HERO.r==="ALL", g=all?V[i]-DEP[i]:(V[i]-V[i0])-(DEP[i]-DEP[i0]), p=all?(DEP[i]?g/DEP[i]*100:0):(IDX[i]/IDX[i0]-1)*100;
+  const pg=$("heroGain"); pg.className=dirc(g); pg.textContent=`${seur(g)}  ${spct(p)}`;
+  $("heroPeriod").textContent=`${i===LAST?R_LBL[HERO.r]:"in deze periode"}, bij ${eur(DEP[i])} inleg`;
 }
 function renderHero(){
-  const host=$("heroChart"), W=host.clientWidth, H=host.clientHeight; if(!W) return;
-  const i0=rStart(HERO.r), i1=LAST, m={t:26,r:58,b:28,l:0}, iw=W-m.l-m.r, ih=H-m.t-m.b;
-  let vals=V.slice(i0,i1+1); if(HERO.dep) vals=vals.concat(DEP.slice(i0,i1+1)); if(HERO.bm) vals=vals.concat(BM.slice(i0,i1+1));
-  const mx=Math.max(...vals), mn=Math.min(...vals);
-  const sc = HERO.r==="ALL" ? ticks(0,mx*1.04,4) : ticks(mn-(mx-mn)*.12, mx+(mx-mn)*.08, 4);
-  const X=i=>m.l+(i-i0)/Math.max(1,i1-i0)*iw, Yv=v=>m.t+ih-(v-sc.lo)/(sc.hi-sc.lo)*ih;
-  const svg=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Verloop van je vermogen"});
-  const defs=s("defs"); defs.innerHTML=`<linearGradient id="hg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".38"/><stop offset=".7" stop-color="var(--accent)" stop-opacity=".05"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient>`; svg.append(defs);
-  sc.t.forEach(v=>{ if(v<sc.lo||v>sc.hi) return; svg.append(s("line",{x1:m.l+20,x2:W-m.r+8,y1:Yv(v),y2:Yv(v)},"stroke:var(--grid);stroke-width:1")); svg.append(st(W-m.r+14,Yv(v)+4,eurK(v),"start",AX)); });
-  // maand-ticks
-  const months=[]; { const d=dOf(i0); d.setDate(1); d.setMonth(d.getMonth()+1); while(d<=TODAY){ months.push(Math.round((d-START)/DAY)); d.setMonth(d.getMonth()+1); } }
-  const per=iw/Math.max(1,months.length), stepM=Math.max(1,Math.ceil(64/per));
-  months.forEach((mi,k)=>{ if(k%stepM) return; const d=dOf(mi); const lab=d.getMonth()===0?`jan '${String(d.getFullYear()).slice(2)}`:MN[d.getMonth()]; svg.append(st(X(mi),H-8,lab,"middle",AX)); });
-  const path=arr=>{ let d=""; for(let i=i0;i<=i1;i++) d+=(i===i0?"M":"L")+X(i).toFixed(1)+","+Yv(arr[i]).toFixed(1); return d; };
-  const lineV=path(V);
-  svg.append(s("path",{d:lineV+`L${X(i1)},${m.t+ih}L${X(i0)},${m.t+ih}Z`,fill:"url(#hg)"}));
-  if(HERO.dep) svg.append(s("path",{d:path(DEP),fill:"none"},"stroke:var(--ink-3);stroke-width:1.5;stroke-linejoin:round"));
-  if(HERO.bm) svg.append(s("path",{d:path(BM),fill:"none"},"stroke:var(--ink-2);stroke-width:1.5;stroke-dasharray:4 4;opacity:.75"));
-  svg.append(s("path",{d:lineV,fill:"none",class:"glow"},"stroke:var(--accent);stroke-width:2.2;stroke-linejoin:round;stroke-linecap:round"));
-  const ex=X(i1), ey=Yv(V[i1]);
-  svg.append(s("circle",{cx:ex,cy:ey,r:5,class:"pulse"},"fill:var(--accent)"));
-  svg.append(s("circle",{cx:ex,cy:ey,r:4.5},"fill:var(--accent);stroke:var(--panel);stroke-width:2"));
-  // scrub
-  const cross=s("line",{y1:m.t-8,y2:m.t+ih},"stroke:var(--ink-3);stroke-width:1;visibility:hidden");
-  const dV=s("circle",{r:5},"fill:var(--accent);stroke:var(--panel);stroke-width:2.5;visibility:hidden");
-  const dD=s("circle",{r:3.5},"fill:var(--ink-3);stroke:var(--panel);stroke-width:2;visibility:hidden");
-  const dB=s("circle",{r:3.5},"fill:var(--ink-2);stroke:var(--panel);stroke-width:2;visibility:hidden");
-  svg.append(cross,dD,dB,dV);
-  const ov=s("rect",{x:0,y:0,width:W-m.r,height:H,fill:"transparent"}); svg.append(ov);
-  const lab=$("scrubDate");
-  const move=e=>{ const r=svg.getBoundingClientRect(); let i=Math.round(i0+(e.clientX-r.left-m.l)/iw*(i1-i0)); i=Math.max(i0,Math.min(i1,i)); const x=X(i);
-    cross.setAttribute("x1",x); cross.setAttribute("x2",x); cross.style.visibility="visible";
-    dV.setAttribute("cx",x); dV.setAttribute("cy",Yv(V[i])); dV.style.visibility="visible";
-    if(HERO.dep){ dD.setAttribute("cx",x); dD.setAttribute("cy",Yv(DEP[i])); dD.style.visibility="visible"; }
-    if(HERO.bm){ dB.setAttribute("cx",x); dB.setAttribute("cy",Yv(BM[i])); dB.style.visibility="visible"; }
-    lab.textContent=fD(i)+(HERO.bm?`  ·  S&P ${eur(BM[i])}`:""); lab.style.left=Math.max(70,Math.min(W-90,x))+"px"; lab.classList.add("on");
-    heroAt(i,false); };
-  const leave=()=>{ [cross,dV,dD,dB].forEach(c=>c.style.visibility="hidden"); lab.classList.remove("on"); heroAt(LAST,false); };
-  ov.addEventListener("pointermove",move); ov.addEventListener("pointerdown",move); ov.addEventListener("pointerleave",leave); ov.addEventListener("pointerup",e=>{ if(e.pointerType!=="mouse") leave(); });
-  [...host.querySelectorAll("svg")].forEach(x=>x.remove()); host.prepend(svg);
+  const host=$("hero"), cv=$("heroCv"), W=host.clientWidth, H=host.clientHeight; if(!W) return;
+  const small=W<760, i0=rStart(HERO.r), i1=LAST, n=i1-i0, top=H*(small?.53:.4), base=H-34, x0=small?0:0, x1=W*(small?.84:.85);
+  let vals=V.slice(i0); if(HERO.dep) vals=vals.concat(DEP.slice(i0)); if(HERO.bm) vals=vals.concat(BM.slice(i0));
+  const mx=Math.max(...vals), mn=HERO.r==="ALL"?0:Math.min(...vals), pad=HERO.r==="ALL"?0:(mx-mn)*.25;
+  const X=i=>x0+(i-i0)/Math.max(1,n)*(x1-x0), Yv=v=>base-(v-(mn-pad))/((mx-mn+pad)||1)*(base-top);
+  const seq=[]; for(let i=i0;i<=i1;i++) seq.push(i); const pts=a=>seq.map(i=>[X(i),Yv(a[i])]);
+  const g=SCENE.fit(cv,W,H); SCENE.horizon(g,W,H,{pts:pts(V),dep:HERO.dep?pts(DEP):null,bm:HERO.bm?pts(BM):null,top,base,up:V[i1]>=DEP[i1]});
+  g.font="400 11px Inter, sans-serif"; g.fillStyle="rgba(160,166,172,.75)"; g.textAlign="left";
+  const sc=ticks(mn,mx,3); sc.t.forEach(v=>{ const y=Yv(v); if(y<top-6||y>base-10) return; g.fillText(eurK(v),x1+(small?10:58),y+4); g.fillStyle="rgba(255,255,255,.07)"; g.fillRect(0,y,W,1); g.fillStyle="rgba(160,166,172,.75)"; });
+  const months=[]; { const d=dOf(i0); d.setDate(1); d.setMonth(d.getMonth()+1); while(d<=TODAY){ months.push(new Date(d)); d.setMonth(d.getMonth()+1); } }
+  g.textAlign="center"; if(n>40){ const st_=Math.max(1,Math.ceil(78/((x1-x0)/Math.max(1,months.length)))); months.forEach((d,k)=>{ if(k%st_) return; const x=X(Math.round((d-START)/DAY)); if(x<30||x>x1-20) return; g.fillText(d.getMonth()===0?String(d.getFullYear()):MN[d.getMonth()],x,H-12); }); }
+  else for(let k=0;k<4;k++){ const i=Math.round(i0+n*k/4); const d=dOf(i); g.fillText(`${d.getDate()} ${MN[d.getMonth()]}`,Math.max(30,X(i)),H-12); }
+  HERO.map={i0,i1,X,Yv,x0,x1,top,base,H};
 }
+{ const host=$("hero"), ln=$("heroLine"), dt=$("heroDot"), lab=$("scrubDate");
+  const move=e=>{ const M=HERO.map; if(!M||e.target.closest(".hero-in button")) return; const b=host.getBoundingClientRect(), y=e.clientY-b.top; if(y<M.top-30){ leave(); return; }
+    const i=Math.max(M.i0,Math.min(M.i1,Math.round(M.i0+(e.clientX-b.left-M.x0)/(M.x1-M.x0)*(M.i1-M.i0)))), x=M.X(i);
+    ln.style.cssText=`opacity:1;left:${x}px;top:${M.Yv(V[i])}px;height:${M.base-M.Yv(V[i])}px`; dt.style.cssText=`opacity:1;left:${x}px;top:${M.Yv(V[i])}px`;
+    lab.textContent=HERO.bm?`${fD(i)}   S&P 500: ${eur(BM[i])}`:fD(i); lab.style.left=Math.max(90,Math.min(host.clientWidth-110,x))+"px"; lab.style.top=(M.base-22)+"px"; lab.classList.add("on"); heroAt(i,false); };
+  const leave=()=>{ ln.style.opacity=dt.style.opacity=0; lab.classList.remove("on"); heroAt(LAST,false); };
+  host.addEventListener("pointermove",move); host.addEventListener("pointerdown",move); host.addEventListener("pointerleave",leave); host.addEventListener("pointerup",e=>{ if(e.pointerType!=="mouse") leave(); }); host.addEventListener("pointercancel",leave); }
 $("rangeSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; HERO.r=b.dataset.r; $("rangeSeg").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderHero(); heroAt(LAST,false); });
-document.querySelectorAll(".hero .chip[data-s]").forEach(c=>c.addEventListener("click",()=>{ const k=c.dataset.s; HERO[k]=!HERO[k]; c.classList.toggle("off",!HERO[k]); renderHero(); }));
+document.querySelectorAll(".hero .lg[data-s]").forEach(c=>c.addEventListener("click",()=>{ const k=c.dataset.s; HERO[k]=!HERO[k]; c.classList.toggle("off",!HERO[k]); c.setAttribute("aria-pressed",HERO[k]); renderHero(); }));
+
+/* ---------- lichtkrant met je posities ---------- */
+const dayMove=p=>{ const a=PF.raw.pxEur(p.key); let i=LAST; while(i>0&&Math.abs(a[i-1]/a[LAST]-1)<1e-9) i--; return i>0?a[LAST]/a[i-1]-1:0; };
+function renderTape(){ const t=$("tape"), mkrow=hide=>{ const r=h("div","tape-r"); if(hide) r.setAttribute("aria-hidden","true"); OPEN.forEach(p=>{ const d=dayMove(p)*100, b=h("button","tk"); b.tabIndex=hide?-1:0; b.append(logo(p.sym,"xs"),h("span","n",p.name),h("span","num",eur(p.value/p.qty,2)),h("span","num "+dirc(d),spct(d,2))); b.onclick=()=>openDrawer(p.sym); r.append(b); }); return r; }; t.replaceChildren(mkrow(false),mkrow(true)); t.style.setProperty("--dur",OPEN.length*6+"s"); }
 
 /* =====================================================================
-   KPI-STRIP
+   KERNCIJFERS
    ===================================================================== */
-function stripCell(label,val,meta,cls){ const d=h("div"); d.append(h("div","eyebrow",label)); const v=h("div","v num"+(cls?" "+cls:""),val); d.append(v); const m=h("div","m"); if(meta instanceof Node) m.append(meta); else m.textContent=meta; d.append(m); return d; }
+function stripCell(label,val,meta,cls,art){ const d=h("div","kpi"); d.append(h("div","k-l",label)); d.append(h("div","v num"+(cls?" "+cls:""),val)); const m=h("div","m"); if(meta instanceof Node) m.append(meta); else m.textContent=meta; d.append(m); if(art) d.append(art); return d; }
 function renderStrip(){
-  const st_=$("strip"); st_.replaceChildren();
-  st_.append(stripCell("Ingelegd",eur(DEPT),PF.brokers.map(b=>`${b} ${eur(sum(PF.deposits.filter(x=>x[1]===b).map(x=>x[2])))}`).join(" · ")));
-  st_.append(stripCell("Totale winst",seur(GAIN),`${spct(GAIN/DEPT*100)} op je inleg`,dirc(GAIN)));
-  st_.append(stripCell("Rendement per jaar",pct(PF.stats.xirr),"geldgewogen, sinds start"));
-  const ytdM=h("span"); ytdM.append(document.createTextNode("S&P 500: "), h("span",dirc(PF.stats.ytd_bm),spct(PF.stats.ytd_bm)));
-  st_.append(stripCell(`Rendement ${Y}`,spct(PF.stats.ytd),ytdM,dirc(PF.stats.ytd)));
-  st_.append(stripCell(`Dividend ${Y}`,eur(DIV_Y,2),`≈ ${eur(FWD)} komende 12 mnd`));
+  const st_=$("strip"); st_.replaceChildren(); const G=V.map((v,i)=>v-DEP[i]), Df=V.map((v,i)=>v-BM[i]), UP="#2bd57f", DN="#ff5560", N_="#dfe3ea";
+  st_.append(stripCell("Ingelegd",eur(DEPT),PF.brokers.map(b=>`${b} ${eur(sum(PF.deposits.filter(x=>x[1]===b).map(x=>x[2])))}`).join(", "),"",spk(every(DEP,120),180,40,N_)));
+  st_.append(stripCell("Winst",seur(GAIN),`${spct(GAIN/DEPT*100)} op je inleg`,dirc(GAIN),spk(every(G,120),180,40,GAIN>=0?UP:DN)));
+  st_.append(stripCell("Tegenover S&P 500",seur(Df[LAST]),Df[LAST]>=0?"voor, met dezelfde stortingen":"achter, met dezelfde stortingen",dirc(Df[LAST]),spk(every(Df,120),180,40,Df[LAST]>=0?UP:DN)));
+  st_.append(stripCell(`Rendement ${Y}`,spct(PF.stats.ytd),`S&P 500 ${spct(PF.stats.ytd_bm)}`,dirc(PF.stats.ytd),spk(every(IDX.slice(iOf(`${Y-1}-12-31`)),120),180,40,PF.stats.ytd>=0?UP:DN)));
+  const ms=[]; for(let k=11;k>=0;k--){ const d=new Date(TODAY.getFullYear(),TODAY.getMonth()-k,1), key=mk(d.getFullYear(),d.getMonth()+1); ms.push([sum(DIVS.filter(x=>x.d.startsWith(key)).map(x=>x.n)),(MDEP[key]||{t:0}).t]); }
+  const bars=(j,c)=>{ const mx=Math.max(...ms.map(x=>x[j]),.01), sv=s("svg",{viewBox:"0 0 180 40",preserveAspectRatio:"none",class:"spk","aria-hidden":"true"}); ms.forEach((x,k)=>{ const hh=Math.max(.8,x[j]/mx*36); sv.append(s("rect",{x:k*15+1,y:40-hh,width:11,height:hh},`fill:${c};opacity:${.35+.65*(k/11)}`)); }); return sv; };
+  st_.append(stripCell(`Dividend ${Y}`,eur(DIV_Y,2),`rond ${eur(FWD)} in de komende 12 maanden`,"",bars(0,"#ffb27a")));
+  st_.append(stripCell("Inleg per maand",eur(AVG12),`${streak} ${streak===1?"maand":"maanden"} op rij boven ${eur(GOAL)}`,"",bars(1,N_)));
 }
 
 /* =====================================================================
-   JIJ VS S&P
+   POSITIES OP HET OVERZICHT (met periode, zoals in Getquin)
    ===================================================================== */
-function renderVs(){
-  const diff=TOT-BM[LAST];
-  $("vsBig").textContent = `${seur(diff)} ${diff>=0?"voor":"achter"}`; $("vsBig").className="vs-big num "+dirc(diff);
-  $("vsSince").textContent = "sinds "+fD(0);
-  const behind = PF.stats.ytd < PF.stats.ytd_bm;
-  const tag=$("vsTag"); tag.replaceChildren(h("span","tag "+(behind?"bad":"ok"),`${Y}: ${spct(PF.stats.ytd)} vs ${spct(PF.stats.ytd_bm)}`));
-  $("vsTxt").textContent = `Had je elke storting op dezelfde dag in de S&P 500 gestoken, dan had je nu ${eur(BM[LAST])} gehad. ${behind?`Over de hele periode sta je voor, maar dit jaar loopt de S&P 500 duidelijk harder.`:`Je verslaat de index ook dit jaar.`}`;
-  $("vsX1").textContent=pct(PF.stats.xirr); $("vsX2").textContent=pct(PF.stats.xirr_bm);
-  const host=$("vsChart"), W=host.clientWidth, H=host.clientHeight; if(!W) return;
-  const i0=DEP.findIndex(x=>x>0), m={t:10,r:50,b:22,l:0}, iw=W-m.l-m.r, ih=H-m.t-m.b;
-  const D=V.map((v,i)=>v-BM[i]); const sl=D.slice(i0); const mx=Math.max(...sl,1), mn=Math.min(...sl,-1);
-  const sc=ticks(mn*1.1,mx*1.1,3), X=i=>m.l+(i-i0)/(LAST-i0)*iw, Yv=v=>m.t+ih-(v-sc.lo)/(sc.hi-sc.lo)*ih, y0=Yv(0);
-  const svg=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Verschil met S&P 500 door de tijd"});
-  const cid="c"+Math.random().toString(36).slice(2,7);
-  const defs=s("defs"); defs.innerHTML=`<clipPath id="${cid}a"><rect x="0" y="0" width="${W}" height="${y0}"/></clipPath><clipPath id="${cid}b"><rect x="0" y="${y0}" width="${W}" height="${H-y0}"/></clipPath>`; svg.append(defs);
-  sc.t.forEach(v=>{ svg.append(s("line",{x1:m.l,x2:W-m.r+6,y1:Yv(v),y2:Yv(v)},`stroke:${v===0?"var(--line-3)":"var(--grid)"};stroke-width:1`)); svg.append(st(W-m.r+12,Yv(v)+4,(v>0?"+":"")+eurK(v).replace("€-","−€"),"start",AX)); });
-  let line=""; for(let i=i0;i<=LAST;i++) line+=(i===i0?"M":"L")+X(i).toFixed(1)+","+Yv(D[i]).toFixed(1);
-  const area=line+`L${X(LAST)},${y0}L${X(i0)},${y0}Z`;
-  svg.append(s("path",{d:area,"clip-path":`url(#${cid}a)`},"fill:var(--up);opacity:.22"));
-  svg.append(s("path",{d:area,"clip-path":`url(#${cid}b)`},"fill:var(--down);opacity:.22"));
-  svg.append(s("path",{d:line,fill:"none"},"stroke:var(--ink-2);stroke-width:1.5"));
-  [new Date(Y,0,1)].forEach(d=>{ const i=Math.round((d-START)/DAY); if(i>i0) { svg.append(s("line",{x1:X(i),x2:X(i),y1:m.t,y2:m.t+ih},"stroke:var(--line-2);stroke-dasharray:2 3")); svg.append(st(X(i)+5,m.t+9,String(Y),"start",AX)); } });
-  const cross=s("line",{y1:m.t,y2:m.t+ih},"stroke:var(--ink-3);visibility:hidden"), dot=s("circle",{r:4},"fill:var(--ink);stroke:var(--panel);stroke-width:2;visibility:hidden");
-  svg.append(cross,dot);
-  const ov=s("rect",{x:0,y:0,width:W-m.r,height:H,fill:"transparent"}); svg.append(ov);
-  ov.addEventListener("pointermove",e=>{ const r=svg.getBoundingClientRect(); let i=Math.round(i0+(e.clientX-r.left-m.l)/iw*(LAST-i0)); i=Math.max(i0,Math.min(LAST,i)); const x=X(i);
-    cross.setAttribute("x1",x); cross.setAttribute("x2",x); cross.style.visibility="visible"; dot.setAttribute("cx",x); dot.setAttribute("cy",Yv(D[i])); dot.style.visibility="visible";
-    tip(host,x,Yv(D[i]),fD(i),[{n:"Jij",c:"var(--accent)",v:eur(V[i])},{n:"S&P 500",c:"var(--ink-2)",dash:1,v:eur(BM[i])},{n:"Verschil",v:seur(D[i]),cls:dirc(D[i]),tot:1}]); });
-  ov.addEventListener("pointerleave",()=>{ cross.style.visibility=dot.style.visibility="hidden"; untip(host); });
-  [...host.querySelectorAll("svg")].forEach(x=>x.remove()); host.prepend(svg);
-}
+let HP="MAX";
+function periodPL(p,r){ if(r==="MAX") return {e:p.unreal,r:p.cost?p.unreal/p.cost*100:0}; const a=PF.raw.pxEur(p.key), q=PF.raw.qtyDay[p.key]; let i=r==="1D"?(()=>{ let k=LAST; while(k>0&&Math.abs(a[k-1]/a[LAST]-1)<1e-9) k--; return Math.max(0,k-1); })():rStart(r);
+  const v0=q[i]*a[i], tr=PF.raw.trades.filter(t=>t.key===p.key&&t.i>i), e=p.value-v0+sum(tr.map(t=>t.eur)), b=v0-sum(tr.filter(t=>t.qty>0).map(t=>t.eur)); return {e,r:b>0?e/b*100:0}; }
+function renderHomePos(){
+  const t=$("homePos"); t.replaceChildren(); const th=h("tr"); ["Positie","Aankoop","Waarde","Winst"].forEach(x=>th.append(h("th",null,x))); const hd=h("thead"); hd.append(th); t.append(hd); const tb=h("tbody");
+  OPEN.forEach(p=>{ const r=h("tr"), P=periodPL(p,HP); r.tabIndex=0; r.onclick=()=>openDrawer(p.sym); r.onkeydown=e=>{ if(e.key==="Enter") openDrawer(p.sym); };
+    const c0=h("td"), w=h("div","who"), n=h("div"); const sub=h("div","b"); sub.append(document.createTextNode(p.sym+" "),h("span","qty","×"+nf(p.qty,p.qty%1?2:0))); n.append(h("div","n",p.name),sub); w.append(logo(p.sym),n); c0.append(w);
+    const two=(a,b,ca,cb)=>{ const c=h("td"); c.append(h("div",ca,a),h("div",cb||"b",b)); return c; };
+    r.append(c0,two(eur(p.cost,2),eur(p.cost/p.qty,2)),two(eur(p.value,2),eur(p.value/p.qty,2),"strong"),two(seur(P.e,2),spct(P.r,2),dirc(P.e),dirc(P.e))); tb.append(r); }); t.append(tb); }
+$("homeSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; HP=b.dataset.p; $("homeSeg").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderHomePos(); });
 
 /* =====================================================================
-   DOELEN (RINGEN)
-   ===================================================================== */
-function goals(){
-  let hit=0, done=0; for(let m=1;m<CUR_M;m++){ done++; if((MDEP[mk(Y,m)]||{t:0}).t>=GOAL) hit++; }
-  const g1=done?hit/done:0;
-  const g2=Math.min(1,DIV_Y/PF.goals.etfPrice);
-  const target=PF.stats.ytd_bm+PF.goals.margin; const g3=Math.max(0,Math.min(1,PF.stats.ytd/target));
-  return [
-    {c:"var(--c1)",p:g1,t:`Elke maand ≥ ${eur(GOAL)} inleggen`,d:`${hit} van ${done} maanden · reeks ${streak}`,s:hit/done>=.75?["ok","Op koers"]:["warn","Let op"]},
-    {c:"var(--c2)",p:g2,t:`Dividend voor 1 ${PF.goals.etf} (${eur(PF.goals.etfPrice,2)})`,d:`${eur(DIV_Y,2)} binnen · nog ${eur(Math.max(0,PF.goals.etfPrice-DIV_Y),2)}`,s:g2>=1?["ok","Gehaald"]:g2>=.75?["warn","Bijna"]:["bad","Achter"]},
-    {c:"var(--c3)",p:g3,t:`Rendement ≥ S&P 500 + ${nf(PF.goals.margin,0)}%`,d:`${spct(PF.stats.ytd)} vs doel ${spct(target)}`,s:PF.stats.ytd>=target?["ok","Gehaald"]:["bad","Achter"]},
-  ];
-}
-function renderGoals(){
-  $("goalYear").textContent=Y;
-  const G=goals(), svg=$("rings"); svg.replaceChildren();
-  G.forEach((g,k)=>{ const r=72-k*19, C=2*Math.PI*r;
-    svg.append(s("circle",{cx:85,cy:85,r,fill:"none"},`stroke:${g.c};opacity:.16;stroke-width:13`));
-    const a=s("circle",{cx:85,cy:85,r,fill:"none",transform:"rotate(-90 85 85)","stroke-dasharray":C,"stroke-dashoffset":C},`stroke:${g.c};stroke-width:13;stroke-linecap:round`);
-    svg.append(a); requestAnimationFrame(()=>requestAnimationFrame(()=>a.setAttribute("stroke-dashoffset",C*(1-Math.max(.015,g.p))))); });
-  const ul=$("goalList"); ul.replaceChildren();
-  G.forEach(g=>{ const li=h("li"); const dot=h("span","dot"); dot.style.setProperty("--c",g.c); const d=h("div","d");
-    d.append(h("span","tag "+g.s[0],(g.s[0]==="ok"?"✓ ":g.s[0]==="bad"?"✕ ":"! ")+g.s[1]), document.createTextNode(`${Math.round(g.p*100)}% · ${g.d}`));
-    li.append(dot,h("div","t",g.t),d); ul.append(li); });
-}
-
-/* =====================================================================
-   VERGELIJKING (waar komt je geld vandaan)
-   ===================================================================== */
-function renderEq(){
-  const items=[["Ingelegd",DEPT,"var(--c1)",""],["Koerswinst",KOERS,"var(--up)","+"],["Dividend",DIV_NET,"var(--c3)","+"],["Kosten",-FEES_NET,"var(--down)","−"]];
-  const eq=$("eq"); eq.replaceChildren();
-  items.forEach(([l,v,c,op],k)=>{ const d=h("div"); if(k) d.append(h("span","op",op)); d.append(h("div","l",l)); const vv=h("div","v num",k?seur(v,0):eur(v)); if(k) vv.classList.add(dirc(v)); d.append(vv); eq.append(d); });
-  $("eqTotal").textContent=eur(TOT);
-  const p100=$("per100"); p100.replaceChildren(document.createTextNode("Elke "), h("b",null,"€100"), document.createTextNode(" die je inlegde, is nu "), h("b","up",eur(TOT/DEPT*100)), document.createTextNode(" waard."));
-  const bar=$("compbar"); bar.replaceChildren(); const pos=DEPT+KOERS+DIV_NET;
-  [[DEPT,"var(--c1)"],[KOERS,"var(--up)"],[DIV_NET,"var(--c3)"]].forEach(([v,c])=>{ const i=h("i"); i.style.width=(v/pos*100)+"%"; i.style.background=c; bar.append(i); });
-  bar.setAttribute("aria-label",`Ingelegd ${pct(DEPT/pos*100,0)}, koerswinst ${pct(KOERS/pos*100,0)}, dividend ${pct(DIV_NET/pos*100,1)}`);
-}
-
-/* =====================================================================
-   TEGELKAART
-   ===================================================================== */
-function squarify(items,x,y,w,hh){
-  const total=sum(items.map(i=>i.value)); const out=[]; if(!total) return out;
-  const sc=w*hh/total; let list=items.map(i=>Object.assign({},i,{area:i.value*sc}));
-  let rx=x, ry=y, rw=w, rh=hh, row=[];
-  const worst=(r,side)=>{ const ss=sum(r.map(i=>i.area)), mx=Math.max(...r.map(i=>i.area)), mn=Math.min(...r.map(i=>i.area)); return Math.max(side*side*mx/(ss*ss),(ss*ss)/(side*side*mn)); };
-  const lay=r=>{ const ss=sum(r.map(i=>i.area));
-    if(rw>=rh){ const cw=ss/rh; let cy=ry; r.forEach(i=>{ const ih=i.area/cw; out.push(Object.assign(i,{x:rx,y:cy,w:cw,h:ih})); cy+=ih; }); rx+=cw; rw-=cw; }
-    else { const ch=ss/rw; let cx=rx; r.forEach(i=>{ const iw=i.area/ch; out.push(Object.assign(i,{x:cx,y:ry,w:iw,h:ch})); cx+=iw; }); ry+=ch; rh-=ch; } };
-  let k=0; while(k<list.length){ const side=Math.min(rw,rh), it=list[k]; if(!row.length||worst(row.concat([it]),side)<=worst(row,side)){ row.push(it); k++; } else { lay(row); row=[]; } }
-  if(row.length) lay(row); return out;
-}
-function tileBg(p){ const r=p.cost?p.unreal/p.cost*100:0; const t=Math.min(1,Math.abs(r)/(r>=0?60:25)); const c=r>=0?"var(--up)":"var(--down)"; return `color-mix(in oklab, ${c} ${Math.round(12+t*48)}%, var(--panel-2))`; }
-function renderTreemap(id){
-  const host=$(id), W=host.clientWidth, H=host.clientHeight; if(!W) return; host.replaceChildren();
-  squarify(OPEN.map(p=>({p,value:p.value})),0,0,W,H).forEach(r=>{ const p=r.p, g=2;
-    const t=h("button","tile"+(r.w<92||r.h<64?" sm":"")+(r.w<54||r.h<44?" xs":""));
-    Object.assign(t.style,{left:r.x+g+"px",top:r.y+g+"px",width:Math.max(0,r.w-2*g)+"px",height:Math.max(0,r.h-2*g)+"px",background:tileBg(p)});
-    const rp=p.cost?p.unreal/p.cost*100:0;
-    const top=h("div"); top.append(h("div","tk",p.sym),h("div","nm",p.name));
-    const bt=h("div","bt"); bt.append(h("b",dirc(rp),`${arrow(rp)} ${spct(rp)}`),h("span","val",eur(p.value)));
-    t.append(top,bt); t.setAttribute("aria-label",`${p.name}: ${eur(p.value)}, ${spct(rp)}`);
-    t.addEventListener("click",()=>openDrawer(p.sym)); host.append(t); });
-}
-
-/* =====================================================================
-   SPREIDING
+   VERDELING: ring
    ===================================================================== */
 const LENS={
-  soort:{sub:"ETF's tegenover losse aandelen",key:p=>p.type==="ETF"?"ETF":"Aandelen",fixed:["ETF","Aandelen"]},
-  sector:{sub:"Per sector, met ETF's als eigen groep",key:p=>p.sector||"Overig"},
-  valuta:{sub:"In welke valuta je posities noteren",key:p=>p.cur||"EUR",fixed:["EUR","USD"]},
-  broker:{sub:"Waar je beleggingen staan",key:null,fixed:[]},
+  posities:{key:p=>p.name}, soort:{key:p=>p.type==="ETF"?"ETF's":"Losse aandelen"}, sector:{key:p=>p.sector||"Overig"}, valuta:{key:p=>p.cur||"EUR"}, broker:{key:null},
 };
 function brokerSplit(){ const q={}; PF.trades.forEach(([d,b,sym,qty])=>{ const k=b+"|"+sym; q[k]=(q[k]||0)+qty; }); const out={}; PF.brokers.forEach(b=>out[b]=0);
   OPEN.forEach(p=>{ PF.brokers.forEach(b=>{ const qq=q[b+"|"+p.sym]||0; if(qq>1e-9) out[b]+=p.value*qq/p.qty; }); }); if(PF.brokers.length) out[PF.brokers[0]]+=CASH; return out; }
-let LENS_ON="soort";
+let LENS_ON="posities";
 function renderAlloc(){
-  const L=LENS[LENS_ON]; $("allocSub").textContent=L.sub;
-  let g={}; if(L.key){ OPEN.forEach(p=>{ const k=L.key(p); g[k]=(g[k]||0)+p.value; }); } else g=brokerSplit();
-  let keys=Object.keys(g).filter(k=>g[k]>0.005);
-  if(keys.length>6){ const sorted=[...keys].sort((a,b)=>g[b]-g[a]); sorted.slice(5).forEach(k=>{ if(k==="Overig") return; g.Overig=(g.Overig||0)+g[k]; delete g[k]; }); keys=Object.keys(g).filter(k=>g[k]>0.005); }
-  const fixed=L.fixed||[], order=fixed.concat(keys.filter(k=>!fixed.includes(k)).sort());
-  const colOf=k=>k==="Overig"?"var(--neutral)":`var(--c${(order.indexOf(k)%6)+1})`;
-  if(L.key&&CASH>1){ g.Cash=CASH; keys.push("Cash"); }
-  const tot=sum(keys.map(k=>g[k])); keys.sort((a,b)=>(a==="Cash")-(b==="Cash")||g[b]-g[a]);
-  const bar=$("abar"), ul=$("alist"); bar.replaceChildren(); ul.replaceChildren();
-  keys.forEach(k=>{ const c=k==="Cash"?"var(--neutral)":colOf(k); const b=h("i"); b.style.width=(g[k]/tot*100)+"%"; b.style.background=c; b.title=`${k} ${pct(g[k]/tot*100)}`; bar.append(b);
-    const li=h("li"), sw=h("i","key sq"); sw.style.setProperty("--c",c); li.append(sw,h("span",null,k),h("span","p num",pct(g[k]/tot*100,0)),h("span","a num",eur(g[k]))); ul.append(li); });
-  bar.setAttribute("aria-label",keys.map(k=>`${k} ${pct(g[k]/tot*100,0)}`).join(", "));
+  const L=LENS[LENS_ON]; let g={}; if(L.key) OPEN.forEach(p=>{ const k=L.key(p); g[k]=(g[k]||0)+p.value; }); else g=brokerSplit();
+  if(L.key&&CASH>1) g.Cash=CASH; const keys=Object.keys(g).filter(k=>g[k]>.005).sort((a,b)=>g[b]-g[a]), tot=sum(keys.map(k=>g[k]));
+  const sv=$("allocRing"), ul=$("alist"); sv.replaceChildren(); ul.replaceChildren(); const R=108, C=2*Math.PI*R, gap=keys.length>1?7:0; let o=0;
+  const mid=(k)=>{ $("ringL").textContent=k||"Totaal"; $("ringV").textContent=k?eur(g[k]):eur(tot); $("ringP").textContent=k?pct(g[k]/tot*100):`${keys.length} ${LENS_ON==="posities"?"onderdelen":"groepen"}`; sv.querySelectorAll("circle").forEach(c=>c.style.opacity=!k||c.dataset.k===k?1:.18); };
+  keys.forEach((k,i)=>{ const len=g[k]/tot*C, c=k==="Cash"?"#5b6066":temp(i,keys.length), a=s("circle",{cx:125,cy:125,r:R,fill:"none","stroke-dasharray":`${Math.max(1.5,len-gap)} ${C}`,"stroke-dashoffset":-o,transform:"rotate(-90 125 125)"},`stroke:${c}`); a.dataset.k=k; a.addEventListener("pointerenter",()=>mid(k)); a.addEventListener("pointerleave",()=>mid()); sv.append(a); o+=len;
+    const li=h("li"), sw=h("i","key sq"); sw.style.setProperty("--c",c); li.append(sw,h("span",null,k),h("span","p num",pct(g[k]/tot*100,1)),h("span","a num",eur(g[k]))); li.addEventListener("pointerenter",()=>mid(k)); li.addEventListener("pointerleave",()=>mid()); ul.append(li); });
+  sv.setAttribute("aria-label",keys.map(k=>`${k} ${pct(g[k]/tot*100,0)}`).join(", ")); mid();
 }
 $("allocSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; LENS_ON=b.dataset.l; $("allocSeg").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderAlloc(); });
+
+/* =====================================================================
+   PRESTATIE: per jaar en de opbouw van je winst
+   ===================================================================== */
+function yearRet(){ const o=[]; for(let y=START.getFullYear();y<=Y;y++){ const a=y===START.getFullYear()?0:iOf(`${y-1}-12-31`), b=y===Y?LAST:iOf(`${y}-12-31`); o.push({y,r:(IDX[b]/IDX[a]-1)*100,b:(BMI[b]/BMI[a]-1)*100,e:(V[b]-V[a])-(DEP[b]-(y===START.getFullYear()?0:DEP[a]))+(y===START.getFullYear()?V[a]:0)}); } return o; }
+function renderPerf(){
+  const Yr=yearRet(), host=$("perfChart"), W=host.clientWidth, H=170; if(W){ const mx=Math.max(...Yr.flatMap(x=>[x.r,x.b,0])), mn=Math.min(...Yr.flatMap(x=>[x.r,x.b,0])), t=24, b=24, Yp=v=>t+(mx-v)/((mx-mn)||1)*(H-t-b), bd=W/Yr.length, bw=Math.min(40,bd/3.2), sv=s("svg",{width:W,height:H,role:"img","aria-label":Yr.map(x=>`${x.y}: jij ${spct(x.r)}, S&P 500 ${spct(x.b)}`).join("; ")});
+    sv.append(s("line",{x1:0,x2:W,y1:Yp(0),y2:Yp(0)},"stroke:var(--line-2)")); Yr.forEach((x,k)=>{ const cx=bd*(k+.5); [[x.r,cx-bw-3,x.r>=0?"var(--up)":"var(--down)"],[x.b,cx+3,"#4c5157"]].forEach(([v,xx,c])=>{ sv.append(s("rect",{x:xx,y:Math.min(Yp(v),Yp(0)),width:bw,height:Math.max(1.5,Math.abs(Yp(v)-Yp(0)))},`fill:${c}`),st(xx+bw/2,v>=0?Yp(v)-7:Yp(v)+15,spct(v,0),"middle","fill:var(--ink);font:500 12px var(--font)")); }); sv.append(st(cx,H-4,String(x.y),"middle",AX)); }); host.replaceChildren(sv); }
+  const ul=$("perfList"); ul.replaceChildren(); const row=(l,v,c,x)=>{ const li=h("li",x||null); li.append(h("span",null,l),h("span","num "+(c||""),v)); ul.append(li); }, noFx=KOERS-A.fx;
+  row("Ingelegd",eur(DEPT)); row("Koerswinst op bedrijven en fondsen",seur(noFx),dirc(noFx)); row("Effect van de dollar",seur(A.fx),dirc(A.fx)); row("Dividend, netto",seur(DIV_NET),"up"); row("Kosten",seur(-FEES_NET),"down"); row("Totale winst",seur(GAIN),dirc(GAIN),"tot");
+  row("Rendement per jaar (IRR)",pct(PF.stats.xirr)); row("Rendement van je keuzes (TWR)",spct(IDX[LAST]-100),dirc(IDX[LAST]-100)); row("S&P 500 in dezelfde tijd",spct(BMI[LAST]-100));
+}
+
+/* =====================================================================
+   DOELEN
+   ===================================================================== */
+function goals(){
+  let hit=0, done=0; for(let m=1;m<CUR_M;m++){ done++; if((MDEP[mk(Y,m)]||{t:0}).t>=GOAL) hit++; }
+  const g1=done?hit/done:0, g2=PF.goals.etfPrice?Math.min(1,DIV_Y/PF.goals.etfPrice):0, target=PF.stats.ytd_bm+PF.goals.margin, g3=Math.max(0,Math.min(1,target>0?PF.stats.ytd/target:0));
+  return [
+    {p:g1,t:`Elke maand minstens ${eur(GOAL)}`,d:`${hit} van ${done} maanden gehaald in ${Y}`,ok:g1>=.75},
+    {p:g2,t:`Dividend voor één ${PF.goals.etf}`,d:g2>=1?`${eur(DIV_Y,2)} binnen, doel gehaald`:`${eur(DIV_Y,2)} van ${eur(PF.goals.etfPrice,2)}`,ok:g2>=1},
+    {p:g3,t:`S&P 500 verslaan met ${nf(PF.goals.margin,0)}%`,d:`${spct(PF.stats.ytd)} tegen een doel van ${spct(target)}`,ok:PF.stats.ytd>=target},
+  ];
+}
+function renderGoals(){ $("goalYear").textContent=Y; const ul=$("goalList"); ul.replaceChildren(); goals().forEach(g=>{ const li=h("li"), t=h("div","gt"); t.append(h("span",null,g.t),h("span","num "+(g.ok?"up":""),`${Math.round(g.p*100)}%`)); const b=h("div","beam"), i=h("i",g.ok?"ok":null); i.style.width=Math.max(1,g.p*100)+"%"; b.append(i); li.append(t,b,h("div","gd",g.d)); ul.append(li); }); }
+
+/* ---------- stelsel op de pagina Posities ---------- */
+function renderOrbits(){ SCENE.orbits($("orbitCv"),A.risk.map(r=>{ const p=POS.find(x=>x.key===r.key), q=p.cost?p.unreal/p.cost:0; return {sym:p.sym,value:p.value,ret:q,label:spct(q*100,0),corr:r.corr}; }),openDrawer); }
 
 /* =====================================================================
    INLEG-HEATMAP
@@ -638,7 +567,7 @@ function renderHeat(){
   years.forEach(y=>{ hm.append(h("div","yl",String(y)));
     for(let m=1;m<=12;m++){ const k=mk(y,m), x=MDEP[k], future=(y>Y)||(y===Y&&m>CUR_M), now=y===Y&&m===CUR_M, before=dOf(0)>new Date(y,m,0);
       const c=h("div","cell"+((before||future)?" none":"")+(now&&!x?" now":""));
-      if(x&&x.t>0){ const a=.18+.82*Math.sqrt(x.t/max); c.style.background=`color-mix(in oklab, var(--accent) ${Math.round(a*100)}%, var(--panel-2))`; c.style.borderColor="transparent"; c.textContent=eurK(x.t).replace("€",""); if(x.t>=GOAL) c.append(h("span","ck up","✓")); }
+      if(x&&x.t>0){ const a=.18+.82*Math.sqrt(x.t/max); c.style.background=`color-mix(in oklab, var(--accent) ${Math.round(a*62)}%, var(--panel-2))`; c.style.borderColor="transparent"; c.textContent=eurK(x.t).replace("€",""); if(x.t>=GOAL) c.append(h("span","ck up","✓")); }
       else if(!before&&!future&&!now){ c.textContent="0"; c.append(h("span","ck down","✕")); }
       else if(now) c.textContent="…";
       c.title=`${MNF[m-1]} ${y}: ${x?`${eur(x.t,2)} (${PF.brokers.map(b=>`${b} ${eur(x[b]||0,2)}`).join(", ")})`:future?"nog niet":"geen inleg"}`;
@@ -651,30 +580,8 @@ function renderHeat(){
 }
 
 /* =====================================================================
-   INZICHTEN & ACTIVITEIT
+   ACTIVITEIT
    ===================================================================== */
-const INS_ICO={
-  up:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--up-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16l6-6 4 4 6-7"/><path d="M15 7h5v5"/></svg>',
-  down:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--down-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8l6 6 4-4 6 7"/><path d="M15 17h5v-5"/></svg>',
-  pie:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-ink)" stroke-width="2.2" stroke-linejoin="round"><path d="M12 3a9 9 0 1 0 9 9h-9z"/><path d="M15 3.5A9 9 0 0 1 20.5 9H15z"/></svg>',
-  scale:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--accent-ink)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v16M5 20h14M6 8h12M6 8l-3 6a3 3 0 0 0 6 0zM18 8l-3 6a3 3 0 0 0 6 0z"/></svg>',
-  flame:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--warn-ink)" stroke-width="2.2" stroke-linejoin="round"><path d="M12 21c4 0 7-2.7 7-6.5 0-3.2-2.2-5-3.5-7.5-.6 1.8-1.8 3-3 3 .3-3-1-5.6-3.5-7 .2 3-2.2 5-3.4 7A7 7 0 0 0 5 14.5C5 18.3 8 21 12 21z"/></svg>',
-  fee:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="var(--ink-2)" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>'};
-function renderInsights(){
-  const ul=$("insights"); ul.replaceChildren();
-  const best=[...OPEN].sort((a,b)=>b.unreal/b.cost-a.unreal/a.cost)[0], worst=[...OPEN].sort((a,b)=>a.unreal/a.cost-b.unreal/b.cost)[0];
-  const big=OPEN[0], etf=sum(OPEN.filter(p=>p.type==="ETF").map(p=>p.value));
-  const top3=sum(OPEN.slice(0,3).map(p=>p.value))/INV*100;
-  const L=[
-    ["up",["",best.name," is je sterkste belegging: ",`${spct(best.unreal/best.cost*100,0)} sinds aankoop`,` (${seur(best.unreal)}).`]],
-    ["down",["",worst.name," doet het het minst: ",spct(worst.unreal/worst.cost*100,0),` (${seur(worst.unreal)}).`]],
-    ["pie",["Je grootste positie is ",big.name," met ",pct(big.value/INV*100,0),` van je portfolio. Je top 3 is samen `,pct(top3,0),"."]],
-    ["scale",["",pct(etf/INV*100,0)," zit in brede ETF's, ",pct(100-etf/INV*100,0)," in losse aandelen."]],
-    ["flame",["Je legt ",`${streak} maanden op rij`," minstens "+eur(GOAL)+" in, gemiddeld ",eur(AVG12)," per maand het afgelopen jaar."]],
-    ["fee",["Je betaalde ",`${eur(FEES,0)} aan kosten`,` over ${PF.fees.orders} orders: gemiddeld `,`${eur(FEES/PF.fees.orders,2)} per order`,"."]],
-  ];
-  L.forEach(([ic,parts])=>{ const li=h("li"); const ics=h("span","ic"); ics.innerHTML=INS_ICO[ic]; li.append(ics); const p=h("span"); parts.forEach((t,k)=>p.append(k%2?h("b",null,t):document.createTextNode(t))); li.append(p); ul.append(li); });
-}
 const ICO={dep:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>',
   buy:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg>',
   sell:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M6 13l6 6 6-6"/></svg>',
@@ -760,7 +667,7 @@ function renderBkChart(){
   const svg=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Ingelegd geld door de tijd"});
   sc.t.forEach(v=>{ svg.append(s("line",{x1:0,x2:W-m.r+6,y1:Yv(v),y2:Yv(v)},`stroke:${v?"var(--grid)":"var(--line-3)"}`)); svg.append(st(W-m.r+12,Yv(v)+4,eurK(v),"start",AX)); });
   const step=(L,Hh)=>{ let d=`M${X(0)},${Yv(Hh(0))}`; for(let i=1;i<n;i++){ if(Hh(i)!==Hh(i-1)) d+=`H${X(i)}V${Yv(Hh(i))}`; } d+=`H${X(LAST)}`; let b=`V${Yv(L(LAST))}`; for(let i=LAST;i>0;i--){ if(L(i)!==L(i-1)) b+=`H${X(i)}V${Yv(L(i-1))}`; } return d+b+`H${X(0)}Z`; };
-  BROKERS.forEach(([b,c],bi)=>svg.append(s("path",{d:step(i=>lo(bi,i),i=>hi(bi,i))},`fill:${c};opacity:.9`)));
+  BROKERS.forEach(([b,c],bi)=>svg.append(s("path",{d:step(i=>lo(bi,i),i=>hi(bi,i))},`fill:${c};fill-opacity:.16;stroke:${c};stroke-width:1.3`)));
   const months=[]; { const d=dOf(0); d.setDate(1); d.setMonth(d.getMonth()+1); while(d<=TODAY){ months.push(Math.round((d-START)/DAY)); d.setMonth(d.getMonth()+1); } }
   const stepM=Math.max(1,Math.ceil(64/(iw/Math.max(1,months.length))));
   months.forEach((mi,k)=>{ if(k%stepM) return; const d=dOf(mi); svg.append(st(X(mi),H-8,d.getMonth()===0?`jan '${String(d.getFullYear()).slice(2)}`:MN[d.getMonth()],"middle",AX)); });
@@ -816,7 +723,7 @@ function fact(R,k){
 function renderBanner(){
   const R=REPORTS[REPORTS.length-2]||REPORTS[REPORTS.length-1]; const b=$("rapBanner"); b.replaceChildren();
   const gr=h("div","grade g-"+gCls(R.tot)); gr.style.setProperty("--p",R.tot*10); gr.append(h("span",null,fg(R.tot)));
-  const mid=h("div"); mid.append(h("div","t",`Rapport ${MNF[R.m-1]}: ${gWord(R.tot).toLowerCase()}`),h("div","s","Je maandcijfer voor discipline, rendement, kosten en dividend · bekijk je rapport →"));
+  const mid=h("div"); mid.append(h("div","t",`Rapport ${MNF[R.m-1]}: ${gWord(R.tot).toLowerCase()}`),h("div","s","Je maandcijfer voor discipline, rendement, kosten en dividend"));
   const vk=h("div","vk"); VAKKEN.forEach(([k,n])=>{ const c=h("span","vk-chip"); c.append(document.createTextNode(n),h("b",R.g[k]==null?"muted":"gt-"+gCls(R.g[k]),fg(R.g[k]))); vk.append(c); });
   b.append(gr,mid,vk);
 }
@@ -834,7 +741,7 @@ function renderRapport(){
     if(worst[2]<best[2]) note.append(document.createTextNode("Aandachtspunt: "),h("b",null,`${worst[1]} (${fg(worst[2])})`),document.createTextNode(". "+fact(R,worst[0])));
   }
   const vb=$("rpVakken"); vb.replaceChildren();
-  VAKKEN.forEach(([k,n,w,q,how])=>{ const g=R.g[k]; const c=h("div","panel s3 vak"); const top=h("div","top"); top.append(h("h3",null,n),h("span","wt",`weegt ${Math.round(w*100)}%`)); top.firstChild.style.cssText="margin:0;font-size:14.5px;font-weight:580";
+  VAKKEN.forEach(([k,n,w,q,how])=>{ const g=R.g[k]; const c=h("div","panel s3 vak"); const top=h("div","top"); top.append(h("h3",null,n),h("span","wt",`weegt ${Math.round(w*100)}%`)); top.firstChild.style.cssText="margin:0;font-size:18px;font-weight:600;letter-spacing:-.02em;color:var(--silver)";
     const gg=h("div","g num "+(g==null?"muted":"gt-"+gCls(g)),fg(g)); const vbar=h("div","vbar g-"+(g==null?"bad":gCls(g))), vi=h("i"); vi.style.width=(g||0)*10+"%"; vbar.append(vi);
     c.append(top,h("div","muted",q),gg,vbar,h("p","f",fact(R,k)),h("div","how",how)); c.querySelector(".muted").style.fontSize="12.5px"; c.querySelector(".f").style.margin="12px 0 0"; vb.append(c); });
   // rapportkaart
@@ -885,7 +792,7 @@ function renderPositions(){
   cols.forEach(([k,l])=>{ const c=h("th",SORT.k===k?"on":null,l+(SORT.k===k?(SORT.dir<0?" ↓":" ↑"):"")); if(k!=="spark") c.onclick=()=>{ SORT.dir=SORT.k===k?-SORT.dir:-1; SORT.k=k; renderPositions(); }; tr.append(c); });
   th.append(tr); t.append(th); const tb=h("tbody");
   rows.forEach(p=>{ const r=h("tr"); r.onclick=()=>openDrawer(p.sym);
-    const who=h("div","who"), lg=h("span","logo",p.sym.slice(0,4)); lg.style.setProperty("--c",symc(p.sym)); const nm=h("div"); nm.append(h("div","n",p.name),h("div","b",`${p.sym} · ${p.broker.replace("+"," + ")}`)); who.append(lg,nm);
+    const who=h("div","who"), lg=logo(p.sym); const nm=h("div"); nm.append(h("div","n",p.name),h("div","b",`${p.sym} · ${p.broker.replace("+"," + ")}`)); who.append(lg,nm);
     const c0=h("td"); c0.append(who); r.append(c0);
     r.append(h("td",null,nf(p.qty,p.qty%1?3:0)), h("td",null,eur(p.avg,2)), h("td",null,eur(p.priceE,2)), h("td",null,eur(p.value)));
     const wt=h("td"); wt.append(document.createTextNode(pct(p.w*100,0))); const wb=h("span","wbar"), wi=h("i"); wi.style.width=(p.w/OPEN[0].value*INV*100)+"%"; wb.append(wi); wt.append(wb); r.append(wt);
@@ -910,10 +817,11 @@ function renderPositions(){
 function openDrawer(sym){
   const p=POS.find(x=>x.sym===sym); if(!p) return; const dr=$("drawer"); dr.replaceChildren();
   const head=h("div"); head.style.cssText="display:flex;align-items:center;gap:12px";
-  const lg=h("span","logo",sym.slice(0,4)); lg.style.setProperty("--c",symc(sym)); const nm=h("div"); nm.style.flex="1"; nm.append(h("div","n",p.name),h("div","b muted",`${sym} · ${p.broker.replace("+"," + ")} · ${p.type}`)); nm.firstChild.style.fontWeight="600";
+  const lg=logo(sym); const nm=h("div"); nm.style.flex="1"; nm.append(h("div","n",p.name),h("div","b muted",`${sym} · ${p.broker.replace("+"," + ")} · ${p.type}`)); nm.firstChild.style.fontWeight="600";
   const x=h("button","ibtn","✕"); x.setAttribute("aria-label","Sluiten"); x.onclick=closeDrawer; head.append(lg,nm,x); dr.append(head);
-  const big=h("div","big num"); big.style.fontSize="52px"; big.style.margin="22px 0 10px"; setBig(big,p.value); dr.append(big);
-  const rp=p.unreal/p.cost*100; const d=h("div","hero-delta"); d.append(h("span","pill "+dirc(p.unreal),`${arrow(p.unreal)} ${seur(p.unreal)} (${spct(rp)})`),h("span","muted","sinds je eerste aankoop")); dr.append(d);
+  const big=h("div","big num"); big.style.fontSize="64px"; big.style.margin="26px 0 10px"; setBig(big,p.value); dr.append(big);
+  const rp=p.unreal/p.cost*100; const d=h("div","hero-delta"); d.append(h("span",dirc(p.unreal),`${seur(p.unreal)}  ${spct(rp)}`),h("span","muted","sinds je eerste aankoop")); dr.append(d);
+  { const k=PICK[p.key], r=RISK[p.key]; if(k){ const t=h("div"); t.style.marginTop="22px"; t.append(rich("p","case",`In de S&P 500 had hetzelfde geld je *${eur(Math.abs(k.diff))} ${k.diff>=0?"minder":"meer"}* opgeleverd.`)); if(r) t.append(rich("p","case",`Het is *${pct(r.w*100,0)}* van je posities en zorgt voor *${pct(r.share*100,0)}* van je schommelingen.`)); dr.append(t); } }
   const ch=h("div","chart"); ch.style.height="230px"; ch.style.marginTop="18px"; dr.append(ch);
   const g=h("div","dgrid"); const mini=(l,v,c)=>{ const m=h("div","mini"); m.append(h("div","l",l),h("div","v num"+(c?" "+c:""),v)); g.append(m); };
   mini("Aantal",nf(p.qty,p.qty%1?4:0)); mini("Gem. aankoopprijs",eur(p.cost/p.qty,2)); mini("Huidige koers",eur(p.value/p.qty,2)); mini("Ingelegd (incl. kosten)",eur(p.cost,2));
@@ -964,7 +872,7 @@ function renderDividend(){
     const svg=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":"Dividend per maand"});
     sc.t.forEach(v=>{ svg.append(s("line",{x1:m.l,x2:W-m.r,y1:Yv(v),y2:Yv(v)},`stroke:${v?"var(--grid)":"var(--line-3)"}`)); svg.append(st(m.l-8,Yv(v)+4,"€"+nf(v,0),"end",AX)); });
     agg.forEach((a,k)=>{ const x=m.l+band*k+(band-bw)/2; const [yy,mm]=a.k.split("-");
-      if(a.n>0){ const hN=a.n/sc.hi*ih, hT=a.t/sc.hi*ih; svg.append(s("rect",{x,y:Yv(a.n),width:bw,height:hN,rx:2},"fill:var(--up)"));
+      if(a.n>0){ const hN=a.n/sc.hi*ih, hT=a.t/sc.hi*ih; svg.append(s("rect",{x,y:Yv(a.n),width:bw,height:hN},"fill:#ffb27a"));
         if(hT>2.5){ const yT=Yv(a.n)-hT; svg.append(s("path",{d:`M${x},${yT+hT-2}V${yT+Math.min(4,hT-2)}a4,4 0 0 1 4,-4h${bw-8}a4,4 0 0 1 4,4V${yT+hT-2}Z`},"fill:var(--neutral)")); } }
       if(k%(band<26?2:1)===0) svg.append(st(x+bw/2,H-20,MN[+mm-1],"middle",AX));
       if(+mm===1||k===0) svg.append(st(x+bw/2,H-4,yy,"middle",AX+";fill:var(--ink-2)"));
@@ -978,7 +886,7 @@ function renderDividend(){
   $("etfH").textContent=`Doel: 1 hele ${PF.goals.etf}`;
   $("etfSub").textContent=`${PF.goals.etfName} · koers ${eur(pr,2)}`;
   $("etfBig").textContent=`${Math.round(p*100)}%`; $("etfTxt").textContent= p>=1?`Gehaald! Je hebt dit jaar genoeg dividend voor een hele ${PF.goals.etf}.`:`Nog ${eur(pr-DIV_Y,2)} dividend nodig vóór 31 december. Verwacht in de rest van ${Y}: ongeveer ${eur(restYearFwd(),2)}.`;
-  $("etfTag").replaceChildren(h("span","tag "+(p>=1?"ok":p>=.75?"warn":"bad"),p>=1?"✓ Gehaald":p>=.75?"! Bijna":"Achter"));
+  $("etfTag").replaceChildren(h("span","tag "+(p>=1?"ok":p>=.75?"warn":"bad"),p>=1?"✓ Gehaald":p>=.75?"Bijna":"Achter"));
   requestAnimationFrame(()=>{ $("etfMeter").style.transition="width 1.2s cubic-bezier(.2,.8,.2,1)"; $("etfMeter").style.width=(p*100)+"%"; });
   const ef=$("etfFoot"); ef.replaceChildren(); [["Binnen",eur(DIV_Y,2)],["Doel",eur(pr,2)]].forEach(([l,v])=>{ const sp=h("span"); sp.append(document.createTextNode(l+" "),h("b",null,v)); ef.append(sp); });
   // kalender
@@ -998,7 +906,7 @@ function restYearFwd(){ // verwacht rest van dit jaar: uitkeringen uit dezelfde 
 /* =====================================================================
    TOEKOMST
    ===================================================================== */
-const FUT={m:Math.round(AVG12/10)*10,r:PF.forecast.rate,y:Y+20,real:false};
+const FUT={m:Math.round(AVG12/10)*10,r:PF.forecast.rate,y:Y+20,real:false}, VOL=clamp(A.tail.vol||.16,.08,.35);
 function futModel(o){ const months=(o.y-Y)*12+(12-CUR_M)+1, rm=Math.pow(1+o.r/100,1/12)-1; let v=TOT,c=TOT; const P=[{k:0,v,c}];
   for(let k=1;k<=months;k++){ v=v*(1+rm)+o.m; c+=o.m; const df=o.real?Math.pow(1+PF.forecast.inflation/100,k/12):1; P.push({k,v:v/df,c:c/df}); } return P; }
 function renderFuture(){
@@ -1008,32 +916,31 @@ function renderFuture(){
   $("fMh").textContent=`Je gemiddelde afgelopen 12 maanden: ${eur(AVG12)}`; $("fYh").textContent=`Over ${FUT.y-Y} jaar`;
   $("futLead").textContent=`Vanaf je vermogen van vandaag (${eur(TOT)}), met echte cijfers als startpunt.`;
   const P=futModel(FUT), E=P[P.length-1];
-  $("fLbl").textContent=`Verwacht vermogen eind ${FUT.y}${FUT.real?" · in euro's van nu":""}`; $("fBig").textContent=eurR(E.v);
-  $("fIncome").textContent=`≈ ${eurR(E.v*.04/12)} per maand uit te keren met de 4%-regel`;
-  $("fS").textContent=eur(TOT); $("fD").textContent=eurR(E.c-TOT); $("fG").textContent="+"+eurR(E.v-E.c); $("fCT").textContent=`Groei tot en met ${FUT.y}`;
+  $("fLbl").textContent=`Verwacht vermogen eind ${FUT.y}${FUT.real?", in euro's van nu":""}`; $("fBig").textContent=eurR(E.v);
+  const n=P.length-1, C=LAB.cone(TOT,FUT.m,FUT.r,VOL,n); if(FUT.real){ const df=k=>Math.pow(1+PF.forecast.inflation/100,k/12); [C.p10,C.p90,...C.paths].forEach(a=>{ for(let k=0;k<=n;k++) a[k]/=df(k); }); } C.p50=P.map(p=>p.v);
+  $("fBand").textContent=`In 8 van de 10 gevallen kom je tussen ${eurR(C.p10[n])} en ${eurR(C.p90[n])} uit`;
+  $("fIncome").textContent=`Rond ${eurR(E.v*.04/12)} per maand uit te keren met de 4%-regel`;
+  $("fNote").textContent=`Elke dunne lijn is een van 400 mogelijke toekomsten met jouw inleg en de schommelingen van je huidige portfolio (${pct(VOL*100,0)} per jaar). De felle lijn rekent met een vast rendement.`;
+  $("fS").textContent=eur(TOT); $("fD").textContent=eurR(E.c-TOT); $("fG").textContent=(E.v>=E.c?"+":"")+eurR(E.v-E.c); $("fCT").textContent=`Groei tot en met ${FUT.y}`;
   const host=$("futChart"), W=host.clientWidth, H=host.clientHeight;
-  if(W){ const m={t:24,r:56,b:26,l:0}, iw=W-m.l-m.r, ih=H-m.t-m.b, sc=ticks(0,E.v*1.06,4), X=k=>m.l+k/(P.length-1)*iw, Yv=v=>m.t+ih-v/sc.hi*ih;
-    const svg=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`}); const defs=s("defs"); defs.innerHTML=`<linearGradient id="fg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="var(--accent)" stop-opacity=".32"/><stop offset="1" stop-color="var(--accent)" stop-opacity="0"/></linearGradient>`; svg.append(defs);
-    sc.t.forEach(v=>{ svg.append(s("line",{x1:0,x2:W-m.r+6,y1:Yv(v),y2:Yv(v)},"stroke:var(--grid)")); svg.append(st(W-m.r+12,Yv(v)+4,eurK(v),"start",AX)); });
-    for(let yy=Math.ceil((Y+1)/5)*5; yy<=FUT.y; yy+=(FUT.y-Y>30?10:5)){ const k=(yy-Y)*12+(12-CUR_M)-11; if(k>0) svg.append(st(X(k),H-8,String(yy),"middle",AX)); }
-    let dv="",dc=""; P.forEach((p,k)=>{ dv+=(k?"L":"M")+X(k).toFixed(1)+","+Yv(p.v).toFixed(1); dc+=(k?"L":"M")+X(k).toFixed(1)+","+Yv(p.c).toFixed(1); });
-    svg.append(s("path",{d:dv+`L${X(P.length-1)},${Yv(0)}L0,${Yv(0)}Z`,fill:"url(#fg)"})); svg.append(s("path",{d:dc,fill:"none"},"stroke:var(--ink-3);stroke-width:1.5"));
-    svg.append(s("path",{d:dv,fill:"none",class:"glow"},"stroke:var(--accent);stroke-width:2.2"));
-    [10000,25000,50000,100000,250000,500000,1000000].filter(L=>L>TOT).forEach(L=>{ const k=P.findIndex(p=>p.v>=L); if(k<1) return; const x=X(k), y=Yv(L);
-      svg.append(s("circle",{cx:x,cy:y,r:4.5},"fill:var(--panel);stroke:var(--accent);stroke-width:2"));
-      const yr=Y+Math.floor((CUR_M-1+k)/12); svg.append(st(x+(x>W-120?-8:8),y-10,`${eurK(L)} · ${yr}`,x>W-120?"end":"start","fill:var(--ink);font:600 11.5px var(--font);paint-order:stroke;stroke:var(--panel);stroke-width:4px"));
-    });
-    const cross=s("line",{y1:m.t,y2:m.t+ih},"stroke:var(--ink-3);visibility:hidden"); svg.append(cross);
-    const ov=s("rect",{x:0,y:0,width:W-m.r,height:H,fill:"transparent"}); svg.append(ov);
-    ov.addEventListener("pointermove",e=>{ const r=svg.getBoundingClientRect(); let k=Math.round((e.clientX-r.left)/iw*(P.length-1)); k=Math.max(0,Math.min(P.length-1,k)); const x=X(k); cross.setAttribute("x1",x); cross.setAttribute("x2",x); cross.style.visibility="visible";
-      const yr=Y+Math.floor((CUR_M-1+k)/12), mo=(CUR_M-1+k)%12; tip(host,x,Yv(P[k].v),`${MN[mo]} ${yr}`,[{n:"Verwacht vermogen",c:"var(--accent)",v:eurR(P[k].v)},{n:"Startpunt + inleg",c:"var(--ink-3)",v:eurR(P[k].c)},{n:"Groei",v:"+"+eurR(P[k].v-P[k].c),cls:"up",tot:1}]); });
-    ov.addEventListener("pointerleave",()=>{ cross.style.visibility="hidden"; untip(host); });
-    [...host.querySelectorAll("svg")].forEach(x=>x.remove()); host.prepend(svg); }
+  if(W){ const wide=W>900, m={t:30,r:wide?90:52,b:30,l:0}, iw=W-m.l-m.r, ih=H-m.t-m.b, sc=ticks(0,Math.max(E.v*1.5,C.p90[n]*1.05),4), X=k=>m.l+k/n*iw, Yv=v=>m.t+ih-v/sc.hi*ih;
+    let cv=host.querySelector("canvas"); if(!cv){ cv=document.createElement("canvas"); host.prepend(cv); } const g=SCENE.fit(cv,W,H); g.save(); g.beginPath(); g.rect(0,0,X(n)+2,H); g.clip(); SCENE.cone(g,{W,X,Y:Yv,c:C,m:n}); g.restore();
+    const svg=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":$("fLbl").textContent+" "+$("fBig").textContent});
+    sc.t.forEach(v=>{ svg.append(s("line",{x1:0,x2:X(n),y1:Yv(v),y2:Yv(v)},"stroke:var(--grid)")); svg.append(st(X(n)+10,Yv(v)+4,eurK(v),"start",AX)); });
+    const stp=FUT.y-Y>30?10:FUT.y-Y>8?5:1; for(let yy=Math.ceil((Y+1)/stp)*stp; yy<=FUT.y; yy+=stp){ const k=(yy-Y)*12+(12-CUR_M)-11; if(k>0&&X(k)>24) svg.append(st(X(k),H-8,String(yy),"middle",AX)); }
+    let dc=""; P.forEach((p,k)=>{ dc+=(k?"L":"M")+X(k).toFixed(1)+","+Yv(p.c).toFixed(1); }); svg.append(s("path",{d:dc,fill:"none"},"stroke:#c8ced6;stroke-width:1;opacity:.55"));
+    let lastX=-99; [10000,25000,50000,100000,250000,500000,1000000].filter(L=>L>TOT).forEach(L=>{ const k=P.findIndex(p=>p.v>=L); if(k<1) return; const x=X(k), y=Yv(L); if(x-lastX<(wide?110:84)) return; lastX=x;
+      svg.append(s("circle",{cx:x,cy:y,r:11},"fill:#ff8a4c;opacity:.3"),s("circle",{cx:x,cy:y,r:4},"fill:#fff")); const yr=Y+Math.floor((CUR_M-1+k)/12), e=x>X(n)-90; svg.append(st(x+(e?-8:0),y-16,`${eurK(L)} in ${yr}`,e?"end":x<50?"start":"middle","fill:var(--ink);font:500 12.5px var(--font);paint-order:stroke;stroke:#000;stroke-width:4px")); });
+    const cross=s("line",{y1:m.t,y2:m.t+ih},"stroke:var(--line-3);visibility:hidden"); svg.append(cross); const ov=s("rect",{x:0,y:0,width:X(n),height:H,fill:"transparent"}); svg.append(ov);
+    ov.addEventListener("pointermove",e=>{ const r=svg.getBoundingClientRect(); const k=Math.max(0,Math.min(n,Math.round((e.clientX-r.left)/iw*n))), x=X(k); cross.setAttribute("x1",x); cross.setAttribute("x2",x); cross.style.visibility="visible"; const yr=Y+Math.floor((CUR_M-1+k)/12), mo=(CUR_M-1+k)%12;
+      tip(host,x,Yv(P[k].v),`${MNF[mo]} ${yr}`,[{n:"Mooi weer (1 op 10)",v:eurR(C.p90[k])},{n:"Verwacht",c:"#ffb27a",v:eurR(P[k].v)},{n:"Zwaar weer (1 op 10)",v:eurR(C.p10[k])},{n:"Zelf ingelegd",c:"#c8ced6",v:eurR(P[k].c),tot:1}]); });
+    ov.addEventListener("pointerleave",()=>{ cross.style.visibility="hidden"; untip(host); }); [...host.querySelectorAll("svg")].forEach(x=>x.remove()); cv.after(svg); }
   const W2=$("whatif"); W2.replaceChildren();
   [[`${eur(50)} per maand meer`,{m:FUT.m+50}],[`${eur(100)} per maand meer`,{m:FUT.m+100}],["1% meer rendement",{r:FUT.r+1}],["5 jaar langer doorgaan",{y:FUT.y+5}],[`${eur(100)} per maand minder`,{m:Math.max(0,FUT.m-100)}]].forEach(([t,ch])=>{
     const A=futModel(Object.assign({},FUT,ch)); const dlt=A[A.length-1].v-E.v; const li=h("li"); li.append(h("span",null,t),h("b",dirc(dlt),(dlt>=0?"+":"−")+eurR(Math.abs(dlt)).replace("−",""))); W2.append(li); });
 }
-[["fM","m"],["fR","r"],["fY","y"]].forEach(([id,k])=>$(id).addEventListener("input",e=>{ FUT[k]=+e.target.value; renderFuture(); }));
+let futRaf=0;
+[["fM","m"],["fR","r"],["fY","y"]].forEach(([id,k])=>$(id).addEventListener("input",e=>{ FUT[k]=+e.target.value; cancelAnimationFrame(futRaf); futRaf=requestAnimationFrame(renderFuture); }));
 $("fReal").addEventListener("change",e=>{ FUT.real=e.target.checked; renderFuture(); });
 
 /* =====================================================================
@@ -1068,31 +975,107 @@ function renderData(){
 }
 
 /* =====================================================================
-   NAVIGATIE & THEMA
+   INZICHTEN: elke bevinding is een scène
    ===================================================================== */
-const VIEWS=["overzicht","boekhouding","rapport","posities","dividend","toekomst","data"];
+function sceneSvg(host,H,label){ const W=host.clientWidth||600, sv=s("svg",{width:W,height:H,viewBox:`0 0 ${W} ${H}`,role:"img","aria-label":label}); host.replaceChildren(sv); return {W,sv}; }
+const LT="fill:var(--ink-2);font:400 13px var(--font)", LB="fill:var(--ink);font:500 13px var(--font)";
+function beams(host,items,fmt,label){ const row=34, H=items.length*row+6, {W,sv}=sceneSvg(host,H,label), lw=Math.min(190,W*.34), vw=74, neg=items.some(i=>i.v<0), pos=items.some(i=>i.v>0), mx=Math.max(...items.map(i=>Math.abs(i.v)),.01), sp=W-lw-vw, z=neg&&pos?lw+sp/2:neg?lw+sp:lw, sc=(neg&&pos?sp/2:sp)/mx;
+  sv.append(s("line",{x1:z,x2:z,y1:0,y2:H},"stroke:var(--line-2)")); items.forEach((it,k)=>{ const y=k*row+20, x=z+it.v*sc, c=it.c||(it.v>=0?"var(--up)":"var(--down)"); const t=st(0,y+4,it.n,"start",it.hot?LB:LT); if(it.n.length>24&&lw<190) t.textContent=it.n.slice(0,20)+"…"; sv.append(t); [[9,.12],[4,.25],[1.4,1]].forEach(([w,o])=>sv.append(s("line",{x1:z,x2:x,y1:y,y2:y},`stroke:${c};stroke-width:${w};opacity:${o};stroke-linecap:round`))); sv.append(s("circle",{cx:x,cy:y,r:3.4},"fill:#fff"),s("circle",{cx:x,cy:y,r:8},`fill:${c};opacity:.3`),st(W,y+4,fmt(it.v),"end",`fill:${it.v>=0?"var(--up)":"var(--down)"};font:500 13px var(--font)`)); }); }
+
+function scenes(){
+  const L=[], d=V.map((v,i)=>v-BM[i]), lead=d[LAST]; let cross=null; for(let i=LAST;i>0;i--) if((d[i]>=0)!==(d[i-1]>=0)){ cross=i; break; }
+  const worst=A.picks[A.picks.length-1], top=A.picks[0], twr=IDX[LAST]-100, btwr=BMI[LAST]-100, paradox=twr>btwr&&lead<0;
+  const peak=d.reduce((m,x,i)=>x>d[m]?i:m,0);
+  // 1. benchmark
+  L.push({tag:"Benchmark",h:lead>=0?`Je ligt ${eur(lead)} voor op de index`:`Je ligt ${eur(-lead)} achter op de index`,
+    p:[`Met precies dezelfde stortingen in de S&P 500 had je nu *${eur(BM[LAST])}*. Jij hebt *${eur(TOT)}*.`+(cross&&LAST-cross<200?` Sinds *${fD(cross)}* sta je ${lead>=0?"weer voor":"achter"}.`:""),
+       d[peak]>50?`Je beste moment was ${fD(peak)}: toen lag je ${eur(d[peak])} voor.`:"",
+       paradox?`Opvallend: je keuzes zelf deden *${spct(twr,0)}* en de index ${spct(btwr,0)}. Toch heb je minder geld. Je won toen er weinig in zat en bleef achter toen er veel in zat.`:""],
+    ev:["sterk","Dit zijn harde bedragen, geen schatting."],hh:320,draw:host=>{ const {W,sv}=sceneSvg(host,320,"Verschil met de S&P 500 door de tijd"), sc=ticks(Math.min(...d)*1.1,Math.max(...d)*1.1,4), X=i=>i/LAST*(W-56), Yy=v=>12+(sc.hi-v)/(sc.hi-sc.lo)*280; sc.t.forEach(v=>sv.append(s("line",{x1:0,x2:W-56,y1:Yy(v),y2:Yy(v)},`stroke:${v?"var(--grid)":"var(--line-3)"}`),st(W-46,Yy(v)+4,(v>0?"+":v<0?"−":"")+eurK(Math.abs(v)),"start",AX)));
+      const id="k"+Math.random().toString(36).slice(2,7), df=s("defs"); [["a",0,Yy(0)],["b",Yy(0),320]].forEach(([k,y0,y1])=>{ const c=s("clipPath",{id:id+k}); c.append(s("rect",{x:0,y:y0,width:W,height:Math.max(0,y1-y0)})); df.append(c); }); sv.append(df); let p=""; d.forEach((v,i)=>p+=(i?"L":"M")+X(i).toFixed(1)+","+Yy(v).toFixed(1)); const ar=p+`L${X(LAST)},${Yy(0)}L0,${Yy(0)}Z`;
+      [["a","var(--up)"],["b","var(--down)"]].forEach(([k,c])=>{ sv.append(s("path",{d:ar,"clip-path":`url(#${id}${k})`},`fill:${c};opacity:.14`),s("path",{d:p,fill:"none","clip-path":`url(#${id}${k})`},`stroke:${c};stroke-width:7;opacity:.16`),s("path",{d:p,fill:"none","clip-path":`url(#${id}${k})`},`stroke:${c};stroke-width:1.5`)); }); sv.append(s("circle",{cx:X(LAST),cy:Yy(lead),r:4},"fill:#fff"),st(0,314,fD(0),"start",AX),st(X(LAST),314,"nu","end",AX)); }});
+  // 2. knelpunt
+  { const share=lead<0&&worst.diff<0?Math.abs(worst.diff/lead):0; L.push({tag:"Knelpunt",h:`${worst.name} is je zwaarste rem`,
+    p:[`Hetzelfde geld in de index had je bij ${worst.name} *${eur(-worst.diff)}* meer opgeleverd.`+(share>=1?` Dat ene aandeel verklaart je *hele* achterstand op de S&P 500.`:""),`${A.pickSum.better} van je ${A.pickSum.n} keuzes versloegen de index. Je beste was *${top.name}* met ${seur(top.diff)}. Je losse aandelen staan samen op ${seur(A.pickSum.stocks)}, je ETF's op ${seur(A.pickSum.etf)}.`],
+    ev:["sterk","Per aankoop en verkoop nagerekend op dezelfde dag."],draw:host=>beams(host,A.picks.map(p=>({n:p.name+(p.open?"":" (verkocht)"),v:p.diff,hot:p===worst||p===top})),v=>seur(v),"Verschil met de index per keuze")}); }
+  // 3. parallelle werelden
+  { const u=A.uni, me=u.findIndex(x=>x.name==="Jij"), b=u[0], w=u[u.length-1]; L.push({tag:"Wat als",h:me===0?"Van alle werelden is die van jou de beste":`In ${me} ${me===1?"andere wereld was":"andere werelden was"} je rijker geweest`,
+    p:[`Zelfde bedragen, zelfde dagen, andere bestemming. ${me===0?`Niemand kwam boven jouw ${eur(TOT)}.`:`*${b.name}* had je ${eur(b.end)} opgeleverd.`} ${w.name} was de slechtste: ${eur(w.end)}.`,`Tussen de beste en de slechtste zit *${eur(b.end-w.end)}*, met exact dezelfde inleg. Welke wereld wint, weet je pas achteraf: over een andere periode ziet deze lijst er anders uit.`],
+    ev:["sterk","Echte koersen in euro's, zonder transactiekosten."],hh:380,draw:host=>{ const {W,sv}=sceneSvg(host,380,"Je stortingen in andere beleggingen"), mx=Math.max(...u.flatMap(x=>x.a)), rw=W<520?104:150, X=i=>i/LAST*(W-rw), Yy=v=>10+(1-v/(mx*1.03))*338; ticks(0,mx,4).t.forEach(v=>{ if(v<=mx) sv.append(s("line",{x1:0,x2:W-rw,y1:Yy(v),y2:Yy(v)},"stroke:var(--grid)"),st(0,Yy(v)-5,v?eurK(v):"","start",AX)); });
+      const cl=["#ffd9b5","#8fb0ff","#c9d3ea","#7f8aa3","#e6c477","#a78bda","#5f666d"], lab=u.map((x,k)=>({x,y:Yy(x.end),c:x.name==="Jij"?"#ff8a4c":cl[k%cl.length]})).sort((a,b)=>a.y-b.y); lab.forEach((q,k)=>{ q.ly=k?Math.max(q.y,lab[k-1].ly+30):Math.max(12,q.y); }); const ov=lab.length?lab[lab.length-1].ly-352:0; if(ov>0) for(let k=lab.length-1;k>=0;k--) lab[k].ly=Math.min(lab[k].ly,(k===lab.length-1?352:lab[k+1].ly-30));
+      lab.sort((a,b)=>(a.x.name==="Jij")-(b.x.name==="Jij")).forEach(q=>{ let p=""; q.x.a.forEach((v,i)=>{ if(i%2===0||i===LAST) p+=(p?"L":"M")+X(i).toFixed(1)+","+Yy(v).toFixed(1); }); const me_=q.x.name==="Jij"; if(me_) sv.append(s("path",{d:p,fill:"none"},"stroke:#ff8a4c;stroke-width:9;opacity:.16")); sv.append(s("path",{d:p,fill:"none"},`stroke:${q.c};stroke-width:${me_?2:1.1};opacity:${me_?1:.8}`),s("path",{d:`M${X(LAST)},${q.y}L${X(LAST)+12},${q.ly}`,fill:"none"},`stroke:${q.c};opacity:.5`),st(X(LAST)+17,q.ly,q.x.name,"start",me_?LB:LT),st(X(LAST)+17,q.ly+14,eur(q.x.end),"start","fill:var(--ink-3);font:400 11.5px var(--font)")); }); }}); }
+  // 4. constellatie
+  { const t=A.pairs.twin; L.push({tag:"Spreiding",h:`Je ${A.bets.n} posities gedragen zich als ${nf(A.bets.eff,1)}`,
+    p:[`Veel van wat je hebt, beweegt samen. Elke lijn verbindt twee posities die mee omhoog en omlaag gaan: hoe feller, hoe sterker.`,t&&t.r>.95?`De oranje lijn is het opvallendst: *${t.a.name}* en *${t.b.name}* bewegen voor ${pct(t.r*100,1)} gelijk. In de praktijk is dat *één belegging* die je twee keer hebt.`:t?`Het sterkste paar is *${t.a.name}* en *${t.b.name}*, met een samenhang van ${nf(t.r,2)}.`:"",A.pairs.opp?`Echte spreiding komt van ${A.pairs.opp.a.name} en ${A.pairs.opp.b.name}: die trekken zich bijna niets van elkaar aan.`:""],
+    ev:["redelijk","Gemeten over weekkoersen sinds begin 2025. Samenhang kan verschuiven, en in een crash stijgt die meestal."],hh:520,cls:"tall",draw:host=>{ let c=host.querySelector("canvas"); if(!c){ c=document.createElement("canvas"); c.setAttribute("role","img"); c.setAttribute("aria-label","Samenhang tussen je posities"); host.replaceChildren(c); } SCENE.globe(c,A.corr.keys,A.corr.m); },hint:"Sleep om te draaien"}); }
+  // 5. vijf dagen
+  { const q=A.dayStats, share=GAIN>0?q.topEur/GAIN:0; L.push({tag:"Uitschieters",h:share>=1?"Vijf dagen verdienden meer dan je hele winst":`Vijf dagen verdienden ${pct(share*100,0)} van je winst`,
+    p:[`Je vijf beste beursdagen leverden samen *${eur(q.topEur)}* op. Je totale winst is ${eur(GAIN)}. Alle andere ${q.n-5} dagen samen ${q.topEur>GAIN?"kostten dus per saldo geld":"deden de rest"}.`,`Had je die vijf gemist, dan was je rendement ${spct(q.noBest*100,0)} geweest in plaats van *${spct(q.all*100,0)}*. Daarom is in en uit stappen zo gevaarlijk: je weet nooit vooraf welke dagen het zijn. Eerlijk is eerlijk: zonder je vijf *slechtste* dagen was het ${spct(q.noWorst*100,0)}.`,`Op ${pct(q.green/q.n*100,0)} van de dagen stond je in de plus. Nauwelijks vaker dan kop of munt, en toch groeit het.`],
+    ev:["sterk",`Alle ${q.n} beursdagen met meer dan €500 vermogen.`],hh:340,draw:host=>{ const {W,sv}=sceneSvg(host,340,"Elke stip is één beursdag"), D=A.days.filter(x=>V[x.i-1]>=500), lim=Math.max(...D.map(x=>Math.abs(x.r)))*1.04, nb=Math.max(24,Math.min(61,Math.floor(W/11))|1), bins=Array.from({length:nb},()=>[]); D.forEach(x=>bins[Math.min(nb-1,Math.max(0,Math.floor((x.r+lim)/(2*lim)*nb)))].push(x)); const mxn=Math.max(...bins.map(b=>b.length)), step=Math.min(9,290/mxn), best=new Set([...D].sort((a,b)=>b.r-a.r).slice(0,5).map(x=>x.i));
+      sv.append(s("line",{x1:0,x2:W,y1:306,y2:306},"stroke:var(--line-2)")); bins.forEach((b,k)=>b.sort((x,y)=>x.i-y.i).forEach((x,j)=>{ const cx=(k+.5)*W/nb, cy=300-j*step, hot=best.has(x.i); if(hot) sv.append(s("circle",{cx,cy,r:11},"fill:#ff8a4c;opacity:.28")); const c=s("circle",{cx,cy,r:hot?4.4:Math.min(3,step*.36)},`fill:${hot?"#ffe0c2":x.r>=0?"var(--up)":"var(--down)"};opacity:${hot?1:.72}`), tt=s("title"); tt.textContent=`${fD(x.i)}: ${spct(x.r*100,2)}, ${seur(x.e)}`; c.append(tt); sv.append(c); })); [[-lim,"start",0],[0,"middle",W/2],[lim,"end",W]].forEach(([v,a,x])=>sv.append(st(x,328,v?spct(v*100,1):"0%",a,AX))); }}); }
+  // 6. risico
+  { const r=[...A.risk].sort((a,b)=>b.share/b.w-a.share/a.w), big=[...A.risk].sort((a,b)=>b.share-a.share)[0], calm=[...A.risk].sort((a,b)=>a.share/a.w-b.share/b.w)[0]; L.push({tag:"Risico",h:`${big.name} bepaalt je dag`,
+    p:[`${big.name} is ${pct(big.w*100,0)} van je geld, maar zorgt voor *${pct(big.share*100,0)}* van alle schommelingen.`,`Ook ${r[0].name} weegt zwaarder dan je denkt: ${pct(r[0].w*100,1)} van je geld, ${pct(r[0].share*100,1)} van de onrust. ${calm.name} doet het omgekeerde: ${pct(calm.w*100,0)} van je geld en maar ${pct(calm.share*100,0)} van het risico.`],
+    ev:["redelijk","Op basis van weekbewegingen sinds begin 2025, met je posities van nu."],leg:[["#dfe3ea","Deel van je geld"],["#ff8a4c","Deel van de schommelingen"]],draw:host=>{ const it=[...A.risk].sort((a,b)=>b.share-a.share), row=36, H=it.length*row+8, {W,sv}=sceneSvg(host,H,"Gewicht tegenover risico per positie"), lw=Math.min(190,W*.36), mx=Math.max(...it.flatMap(x=>[x.w,x.share])), X=v=>lw+v/mx*(W-lw-12); it.forEach((x,k)=>{ const y=k*row+20, a=X(x.w), b=X(x.share), up=x.share>x.w; sv.append(s("line",{x1:lw,x2:W,y1:y,y2:y},"stroke:var(--grid)"),st(0,y+4,x.name.length>22&&lw<180?x.name.slice(0,18)+"…":x.name,"start",LT),s("line",{x1:a,x2:b,y1:y,y2:y},`stroke:${up?"#ff8a4c":"#6f7a88"};stroke-width:6;opacity:.22`),s("line",{x1:a,x2:b,y1:y,y2:y},`stroke:${up?"#ff8a4c":"#8d97a5"};stroke-width:1.4`),s("circle",{cx:a,cy:y,r:3.6},"fill:#dfe3ea"),s("circle",{cx:b,cy:y,r:9},"fill:#ff8a4c;opacity:.2"),s("circle",{cx:b,cy:y,r:4},"fill:#ff8a4c")); const tt=s("title"); tt.textContent=`${x.name}: ${pct(x.w*100)} van je geld, ${pct(x.share*100)} van het risico`; sv.lastChild.append(tt); }); }}); }
+  // 7. storm
+  { const T=A.tail, w20=A.stress[1]; L.push({tag:"Storm",h:`Bij een crash van 20% verlies je rond ${eurR(-w20.e)}`,
+    p:[`Je portfolio beweegt ongeveer *${nf(A.pbeta,2)}×* zo hard als de S&P 500. Daalt die 20%, dan zakt jouw vermogen naar verwachting ${pct(20*A.pbeta,0)}.`,`Een slechte dag (1 op de 20) kost je nu minstens *${eur(-T.var95)}*. En zou ${fD(T.worst.i)} zich herhalen met wat je vandaag hebt, dan verlies je op één dag *${eur(-T.worst.e)}*.`,A.tail.dd<-.05?`Het zwaarste stuk was ${fDs(PF.raw.iso(A.tail.ddFrom))} tot ${fD(A.tail.ddTo)}. Met je posities van nu was je toen *${pct(-A.tail.dd*100,0)}* gezakt.`:""],
+    ev:["matig","Een schatting. Echte crashes verlopen grilliger dan een gemiddelde."],draw:host=>beams(host,[{n:"Slechte dag (1 op 20)",v:T.var95},{n:`Herhaling ${fDs(PF.raw.iso(T.worst.i))} ${dOf(T.worst.i).getFullYear()}`,v:T.worst.e},...A.stress.map(x=>({n:`S&P 500 ${x.d}%`.replace("-","−"),v:x.e}))],v=>eurR(v),"Geschat verlies per scenario")}); }
+  // 8. kunde of geluk
+  { const k=A.skill, pr=1-k.pLuck; L.push({tag:"Track record",h:pr>.95?"Dit lijkt meer dan geluk":pr<.2?"Dit lijkt meer dan pech":"Nog te vroeg om van talent te spreken",
+    p:[k.t>=0?`Je keuzes deden het gemiddeld *${spct(k.perWeek*100,2)}* per week beter dan de index. De kans dat puur toeval zo'n reeks geeft, is ongeveer *${pct(k.pLuck*100,0)}*. Pas onder de 5% spreek je van bewijs.`:`Je keuzes deden het gemiddeld *${spct(k.perWeek*100,2)}* per week slechter dan de index. Dat kan nog goed toeval zijn.`,k.years&&k.years<200?`In dit tempo heb je ongeveer *${nf(k.years,0)} jaar* nodig om het echt te weten. Dat geldt trouwens voor bijna elke belegger.`:"",`Je versloeg de index in ${k.beatWeeks} van de ${k.weeks} weken. In goede weken pak je ${pct(k.up*100,0)} van de stijging, in slechte ${pct(k.down*100,0)} van de daling.`],
+    ev:["sterk",`Gangbare statistische toets over ${k.weeks} weken.`],hh:300,draw:host=>{ const {W,sv}=sceneSvg(host,300,"Kans op toeval"), X=z=>W/2+z*W/7.4, f=z=>Math.exp(-z*z/2), Yy=v=>250-v*205, t=Math.max(-3.4,Math.min(3.4,k.t)); let p="",q=""; for(let z=-3.6;z<=3.61;z+=.06) p+=(p?"L":"M")+X(z).toFixed(1)+","+Yy(f(z)).toFixed(1); for(let z=t;z<=3.6;z+=.06) q+=(q?"L":"M")+X(z).toFixed(1)+","+Yy(f(z)).toFixed(1); sv.append(s("path",{d:q+`L${X(3.6)},250L${X(t)},250Z`},"fill:#ff8a4c;opacity:.22"),s("path",{d:p,fill:"none"},"stroke:#dfe3ea;stroke-width:7;opacity:.1"),s("path",{d:p,fill:"none"},"stroke:#dfe3ea;stroke-width:1.3"),s("line",{x1:0,x2:W,y1:250,y2:250},"stroke:var(--line-2)"),s("line",{x1:X(1.645),x2:X(1.645),y1:60,y2:250},"stroke:var(--up);stroke-dasharray:3 5"),st(X(1.645)+8,72,"vanaf hier: kunde","start","fill:var(--up);font:400 12.5px var(--font)"),s("line",{x1:X(t),x2:X(t),y1:Yy(f(t))-34,y2:250},"stroke:#ff8a4c;stroke-width:1.4"),s("circle",{cx:X(t),cy:Yy(f(t))-34,r:12},"fill:#ff8a4c;opacity:.3"),s("circle",{cx:X(t),cy:Yy(f(t))-34,r:4.5},"fill:#fff"),st(X(t),Yy(f(t))-52,"jij","middle",LB),st(0,274,"pech","start",AX),st(W/2,274,"toeval","middle",AX),st(W,274,"kunde","end",AX)); }}); }
+  // 9. gedrag
+  { const t=A.timingAvg, ad=A.adds, g=A.sellNet, sl=[...A.sells].sort((a,b)=>b.diff-a.diff), res={}; sl.forEach(x=>{ const r=res[x.key]=res[x.key]||{n:nm(x.key),v:0}; r.v+=x.diff; }); const it=Object.values(res).sort((a,b)=>b.v-a.v); L.push({tag:"Gedrag",h:g>=0?`Verkopen bespaarde je ${eur(g)}`:`Verkopen kostte je ${eur(-g)}`,
+    p:[`Alles wat je ooit verkocht, vergeleken met wat het nu waard zou zijn. ${it[0]&&it[0].v>0?`*${it[0].n}* loslaten was je beste besluit (${seur(it[0].v)}).`:""} ${it.length&&it[it.length-1].v<0?`${it[it.length-1].n} verkocht je te vroeg (${seur(it[it.length-1].v)}).`:""}`,ad.dip+ad.chase>4?(ad.chase>ad.dip?`Je koopt vooral winnaars bij: *${ad.chase} van de ${ad.dip+ad.chase}* keer lag de koers boven je eigen gemiddelde.`:`Je koopt vooral bij als het daalt: *${ad.dip} van de ${ad.dip+ad.chase}* keer.`):"",`Je instapmoment ligt gemiddeld op ${pct(t*100,0)} tussen het laagste en hoogste punt van de maand eromheen. ${t<.45?"Iets beter dan gemiddeld.":t>.55?"Aan de dure kant.":"Precies in het midden, zoals toeval zou doen."}`],
+    ev:["matig",`${A.sells.length} verkopen is weinig. Volgend jaar kan dit beeld anders zijn.`],draw:host=>beams(host,it,v=>seur(v),"Resultaat van verkopen tegenover vasthouden")}); }
+  // 10. opbouw winst
+  { const noFx=KOERS-A.fx, sh=GAIN>0?A.fx/GAIN:0, fe=A.fees; L.push({tag:"Winstopbouw",h:sh>.15?`${pct(sh*100,0)} van je winst komt van de dollar`:sh<-.05?"De dollar werkte je tegen":"Je winst komt uit je keuzes",
+    p:[`Van je ${eur(GAIN)} winst komt *${eur(A.fx)}* doordat de dollar van waarde veranderde, niet doordat je bedrijven beter presteerden.`,fe.ofGain?`Kosten slokten *${pct(fe.ofGain*100,0)}* van je brutowinst op. Kleine orders zijn duur: onder de €100 betaalde je ${pct(A.feeSize.small*100,1)}, boven de €250 nog maar ${pct(A.feeSize.big*100,1)}.`:""],
+    ev:["sterk","Dag voor dag berekend voor je Amerikaanse aandelen. In je ETF's zit ook een dollareffect, dat telt hier niet mee."],draw:host=>beams(host,[{n:"Koers van bedrijven en fondsen",v:noFx},{n:"Effect van de dollar",v:A.fx},{n:"Dividend, netto",v:DIV_NET},{n:"Kosten",v:-FEES_NET},{n:"Totale winst",v:GAIN,hot:1,c:"#ff8a4c"}],v=>seur(v),"Opbouw van je winst")}); }
+  // 11. sneeuwbal
+  if(A.snow.need&&A.snow.perMonth>0){ const w=A.snow, dt=new Date(TODAY.getFullYear(),TODAY.getMonth()+w.months,1), rt=PF.forecast.rate; L.push({tag:"Kantelpunt",h:w.months?`In ${MNF[dt.getMonth()]} ${dt.getFullYear()} verdient je geld meer dan jij inlegt`:"Je geld verdient al meer dan jij inlegt",
+    p:[`Nu legt jouw geld er zelf ongeveer *${eur(w.now)}* per maand bij, en jij *${eur(w.perMonth)}*. Bij ${eurR(w.need)} draait dat om.`,`Tot die tijd telt wat je inlegt zwaarder dan welk aandeel je kiest. Daarna is het andersom.`],
+    ev:["matig",`Gerekend met ${nf(rt,1)}% per jaar, instelbaar bij Data. Geen garantie.`],hh:320,draw:host=>{ const n=Math.max(36,Math.min(480,Math.round(w.months*1.5))), rm=Math.pow(1+rt/100,1/12)-1, a=[]; let v=TOT; for(let m=0;m<=n;m++){ a.push(v*rm); v=v*(1+rm)+w.perMonth; } const {W,sv}=sceneSvg(host,320,"Groei per maand tegenover inleg per maand"), mx=Math.max(a[n],w.perMonth)*1.08, X=m=>m/n*(W-10), Yy=y=>14+(1-y/mx)*266; let p=""; a.forEach((y,m)=>p+=(m?"L":"M")+X(m).toFixed(1)+","+Yy(y).toFixed(1));
+      sv.append(s("line",{x1:0,x2:W,y1:Yy(w.perMonth),y2:Yy(w.perMonth)},"stroke:#dfe3ea;stroke-width:1;opacity:.7"),st(0,Yy(w.perMonth)-9,`jouw inleg, ${eur(w.perMonth)} per maand`,"start",LT),s("path",{d:p+`L${X(n)},${Yy(0)}L0,${Yy(0)}Z`},"fill:#ff8a4c;opacity:.09"),s("path",{d:p,fill:"none"},"stroke:#ff8a4c;stroke-width:9;opacity:.16"),s("path",{d:p,fill:"none"},"stroke:#ffb27a;stroke-width:1.8"),st(X(n)-64,Yy(a[n])+4,"wat je geld verdient","end","fill:#ffb27a;font:400 13px var(--font)")); if(w.months<=n){ const x=X(w.months), y=Yy(w.perMonth); [[34,.1],[16,.28],[4.5,1]].forEach(([r,o])=>sv.append(s("circle",{cx:x,cy:y,r},`fill:${r<5?"#fff":"#ff8a4c"};opacity:${o}`))); } for(let yy=Y+2;;yy+=Math.max(2,Math.ceil(n/12/5))){ const m=(yy-Y)*12-(CUR_M-1); if(m>=n) break; sv.append(st(X(m),312,String(yy),"middle",AX)); } }}); }
+  return L;
+}
+let SC=null;
+function renderLab(){
+  const host=$("lab"); if(!SC){ SC=scenes(); host.replaceChildren(); const nav=$("labNav"); nav.replaceChildren();
+    SC.forEach((c,k)=>{ const e=h("section","scene"+(k%2?" flip":"")+(c.cls?" "+c.cls:"")); e.id="s"+k; const tx=h("div","sc-t"); tx.append(h("div","sc-tag",c.tag),h("h2",null,c.h)); c.p.filter(x=>x&&x.trim()).forEach(x=>tx.append(rich("p",null,x))); const ev=h("div","ev ev-"+c.ev[0]); ev.append(h("i"),h("span",null,`Bewijs: ${c.ev[0]}. ${c.ev[1]}`)); tx.append(ev);
+      const v=h("div","sc-v"); if(c.leg){ const l=h("div","legend"); c.leg.forEach(([cc,t])=>{ const q=h("span"), i=h("i","key sq"); i.style.setProperty("--c",cc); q.append(i,document.createTextNode(t)); l.append(q); }); v.append(l); } const b=h("div","sc-b"); if(c.cls==="tall") b.style.height=(innerWidth<760?380:c.hh)+"px"; v.append(b); if(c.hint) v.append(h("div","sc-hint",c.hint)); c.b=b; e.append(tx,v); host.append(e);
+      const a=h("button"); a.setAttribute("aria-label",c.h); a.title=c.h; a.onclick=()=>e.scrollIntoView({behavior:"smooth",block:"center"}); nav.append(a); });
+    const io=new IntersectionObserver(es=>es.forEach(x=>{ if(x.isIntersecting){ x.target.classList.add("in"); } }),{threshold:.15}); host.querySelectorAll(".scene").forEach(x=>io.observe(x));
+    const io2=new IntersectionObserver(es=>es.forEach(x=>{ if(x.isIntersecting){ const k=+x.target.id.slice(1); [...nav.children].forEach((b,j)=>b.classList.toggle("on",j===k)); } }),{rootMargin:"-45% 0px -45% 0px"}); host.querySelectorAll(".scene").forEach(x=>io2.observe(x)); }
+  SC.forEach(c=>c.draw(c.b));
+}
+function renderFinds(){ if(!SC) { const L=scenes(); const pick=[L[0],L[1],L[4]]; const ul=$("finds"); ul.replaceChildren(); pick.forEach(c=>{ const a=h("a","find"); a.href="#inzichten"; a.append(h("div","sc-tag",c.tag),h("h3",null,c.h),rich("p",null,c.p[0])); ul.append(a); }); } }
+
+/* =====================================================================
+   NAVIGATIE
+   ===================================================================== */
+const VIEWS=["overzicht","posities","inzichten","dividend","toekomst","boekhouding","rapport","data"];
 let firstHero=true;
 function draw(){
   const v=current();
-  if(v==="overzicht"){ renderHero(); renderVs(); renderTreemap("tmOverview"); }
+  if(v==="overzicht"){ renderHero(); renderPerf(); }
+  if(v==="inzichten") renderLab();
   if(v==="boekhouding") renderBkChart();
   if(v==="rapport") renderTrend();
-  if(v==="posities") renderTreemap("tmFull");
+  if(v==="posities") renderOrbits();
   if(v==="dividend") renderDividend();
   if(v==="toekomst") renderFuture();
 }
 function current(){ const v=location.hash.slice(1); return VIEWS.includes(v)?v:"overzicht"; }
 function route(){ const v=current();
   document.querySelectorAll(".view").forEach(x=>x.hidden=x.dataset.view!==v);
-  const MORE=["dividend","toekomst","data"];
+  const MORE=["rapport","dividend","toekomst","data"];
   document.querySelectorAll("[data-nav]").forEach(a=>{ const on=a.dataset.nav===v||(a.dataset.nav==="meer"&&MORE.includes(v)); a.classList.toggle("active",on); a.toggleAttribute("aria-current",a.dataset.nav===v); });
   $("sheet").classList.remove("on");
   closeDrawer(); window.scrollTo(0,0); draw(); }
 window.addEventListener("hashchange",route);
 let raf=0; new ResizeObserver(()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(draw); }).observe(document.querySelector("main"));
-try{ const t=localStorage.getItem("pp2-theme"); if(t) document.documentElement.dataset.theme=t; }catch(e){}
-$("themeBtn").addEventListener("click",()=>{ const n=document.documentElement.dataset.theme==="dark"?"light":"dark"; document.documentElement.dataset.theme=n; try{ localStorage.setItem("pp2-theme",n); }catch(e){} draw(); });
-
 $("meerBtn").addEventListener("click",e=>{ e.preventDefault(); e.stopPropagation(); $("sheet").classList.toggle("on"); });
 document.addEventListener("click",e=>{ if(!e.target.closest("#sheet")) $("sheet").classList.remove("on"); });
 $("freshTxt").textContent=PF.priceAsof?`Koersen ${fDs(PF.priceAsof)}`:"Geen koersen";
@@ -1102,7 +1085,7 @@ $("bkB").replaceChildren(...PF.brokers.map(b=>h("option",null,b)));
 { const ch=$("bkChips"); ch.replaceChildren(); BROKERS.forEach(([b,c])=>{ const x=h("span","chip"), k=h("i","key sq"); k.style.setProperty("--c",c); x.append(k,document.createTextNode(b)); ch.append(x); }); }
 LENS.broker.fixed=PF.brokers;
 renderBanner(); renderBoek(); renderRapport();
-renderStrip(); renderGoals(); renderEq(); renderAlloc(); renderHeat(); renderInsights(); renderFeed(); renderPositions(); renderData();
+renderTape(); renderStrip(); renderGoals(); renderFinds(); renderHomePos(); renderAlloc(); renderHeat(); renderFeed(); renderPositions(); renderData();
 route(); heroAt(LAST,true);
 
 }

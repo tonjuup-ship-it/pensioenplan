@@ -267,7 +267,7 @@
     const evT = {}, evC = {};
     trades.forEach(t => { (evT[ix(t.date)] = evT[ix(t.date)] || []).push(t); });
     cash.forEach(c => { (evC[ix(c.date)] = evC[ix(c.date)] || []).push(c); });
-    const qty = {}; let bal = 0, dep = 0, bmU = 0;
+    const qty = {}, qtyDay = {}; let bal = 0, dep = 0, bmU = 0;
     const V = new Array(n), DEP = new Array(n), BM = new Array(n), IDX = new Array(n), BMI = new Array(n);
     for (let i = 0; i < n; i++) {
       (evT[i] || []).forEach(t => { qty[t.ikey] = (qty[t.ikey] || 0) + Number(t.qty); bal += tEur(t); });
@@ -277,6 +277,7 @@
       });
       let inv = 0;
       for (const k in qty) { const q = qty[k]; if (Math.abs(q) > 1e-9) inv += q * pxEur(k)[i]; }
+      for (const k in qty) (qtyDay[k] = qtyDay[k] || new Float64Array(n))[i] = Math.abs(qty[k]) > 1e-9 ? qty[k] : 0;
       V[i] = inv + bal; DEP[i] = dep; BM[i] = bm ? bmU * bm[i] : dep;
     }
     IDX[0] = 100;
@@ -400,6 +401,10 @@
       series: V.map((v, i) => [round(v, 2), round(DEP[i], 2), round(BM[i], 2), round(BM[i], 2), round(IDX[i], 3), round(BMI[i], 3)]),
       positions, px, deposits: depositRows.map(r => [r.d, r.b, r.a]), depositRows, dividends, trades: tradesOut,
       fees, feesOther, stats, goals, forecast: { rate: Number(F.rate) || 7, inflation: Number(F.inflation) || 0 },
+      // ruwe dagreeksen voor de verdieping (lab.js); alleen in het geheugen
+      raw: { n, iso, ix, qtyDay, symOf, pxEur, daily, toEur, bm,
+        trades: trades.map(t => ({ date: t.date, i: ix(t.date), key: t.ikey, qty: Number(t.qty), eur: tEur(t), fee: tFee(t), broker: t.broker })),
+        flows: flows.map(c => ({ date: c.date, i: ix(c.date), eur: cEur(c) })) },
       brokers, instruments, missing: missing.map(k => (INS[k] && INS[k].name) || k)
     };
   };
@@ -414,9 +419,11 @@
     return s.toLowerCase().replace(/(^|[\s\-\/(])([a-z])/g, (m, a, b) => a + b.toUpperCase())
       .split(" ").map(w => { const u = w.toUpperCase().replace(/[(),.]/g, ""); return brand[u] || (keep.test(u) ? w.toUpperCase() : w); }).join(" ")
       .replace(/^ADR On /i, "").replace(/,? Inc\.?(?=\s|$)/gi, "").replace(/ Corporation$/i, "").replace(/ (Holdings?|Group Holding) Limited$/i, "")
-      .replace(/ Holdings?,?$/i, "").replace(/ N\.V\.$/i, "").replace(/,$/, "").trim();
+      .replace(/ Holdings?,?$/i, "").replace(/ N\.V\.$/i, "").replace(/ (Limited|Ltd\.?)$/i, "").replace(/,$/, "").trim();
   }
   PP.prettyName = prettyName;
+  // indexen voor de vergelijking "wat als dit geld ergens anders in zat"
+  PP.universes = [["VWCE.DE", "Wereld-ETF"], ["SXRV.DE", "Nasdaq 100"], ["4GLD.DE", "Goud"], ["BTC-EUR", "Bitcoin"]];
 
   root.PP = PP;
 })(typeof window !== "undefined" ? window : globalThis);
