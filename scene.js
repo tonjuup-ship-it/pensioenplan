@@ -5,6 +5,7 @@
   const S = {}, TAU = Math.PI * 2;
   const still = matchMedia("(prefers-reduced-motion: reduce)");
   const rng = seed => () => { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  S.ff = () => getComputedStyle(document.body).fontFamily;
   S.fit = function (cv, W, H) { const d = Math.min(2, root.devicePixelRatio || 1); cv.width = Math.round(W * d); cv.height = Math.round(H * d); cv.style.width = W + "px"; cv.style.height = H + "px"; const g = cv.getContext("2d"); g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, W, H); return g; };
 
   /* ---------- sterrenhemel (één keer getekend) ---------- */
@@ -82,7 +83,7 @@
         g.fillStyle = "#000"; g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill();
         const q = g.createRadialGradient(lx, ly, 0, lx, ly, s * 1.75); q.addColorStop(0, "#fff"); q.addColorStop(0.18, `rgb(${base})`); q.addColorStop(0.62, `rgba(${base.map(v => Math.round(v * 0.32))},1)`); q.addColorStop(1, "#050608"); g.fillStyle = q; g.beginPath(); g.arc(x, y, s, 0, TAU); g.fill();
         g.strokeStyle = `rgba(${base},.5)`; g.lineWidth = 0.7; g.stroke();
-        g.textAlign = "center"; g.font = `500 ${W < 640 ? 11 : 12.5}px Inter, sans-serif`; g.fillStyle = hov === p ? "#fff" : "rgba(236,239,243,.92)"; g.fillText(p.it.sym, x, y + s + 15); if (W >= 640 || hov === p) { g.font = "400 11.5px Inter, sans-serif"; g.fillStyle = up ? "#2bd57f" : "#ff5560"; g.fillText(p.it.label, x, y + s + 29); }
+        g.textAlign = "center"; g.font = `500 ${W < 640 ? 11 : 12.5}px ${S.ff()}`; g.fillStyle = hov === p ? "#fff" : "rgba(236,239,243,.92)"; g.fillText(p.it.sym, x, y + s + 15); if (W >= 640 || hov === p) { g.font = `400 11.5px ${S.ff()}`; g.fillStyle = up ? "#2bd57f" : "#ff5560"; g.fillText(p.it.label, x, y + s + 29); }
       };
       pl.filter(p => p.z < 0).sort((a, b) => a.z - b.z).forEach(planet); sun(); pl.filter(p => p.z >= 0).sort((a, b) => a.z - b.z).forEach(planet);
     };
@@ -108,7 +109,7 @@
       dots.forEach(p => { const z = rot(p, a); g.fillStyle = `rgba(200,212,240,${z[2] > 0 ? 0.26 : 0.07})`; g.fillRect(cx + z[0] * R, cy + z[1] * R, 1, 1); });
       links.forEach(l => { const hot = l === best; [0, 0.012].forEach((e, k) => { if (k && l.r < 0.5) return; g.beginPath(); let zs = 0; for (let s = 0; s <= 26; s++) { const p = rot(slerp(P[l.i], P[l.j], s / 26, 0.09 + e), a); zs += p[2]; s ? g.lineTo(cx + p[0] * R, cy + p[1] * R) : g.moveTo(cx + p[0] * R, cy + p[1] * R); } const f = zs / 27 > 0 ? 1 : 0.28; g.strokeStyle = hot ? `rgba(255,150,80,${0.95 * f})` : `rgba(205,218,250,${(l.r - 0.25) * 0.95 * f})`; g.lineWidth = hot ? 1.8 : 0.6 + l.r * 0.9; g.stroke(); }); });
       g.globalCompositeOperation = "source-over";
-      P.map((p, i) => ({ i, p: rot(p, a) })).sort((x, y) => x.p[2] - y.p[2]).forEach(({ i, p }) => { const x = cx + p[0] * R, y = cy + p[1] * R, f = 0.35 + 0.65 * (p[2] + 1) / 2, hot = best && (best.i === i || best.j === i); S.star(g, x, y, hot ? 2.6 : 2, f, hot ? "255,170,110" : "190,208,255"); g.font = "500 12.5px Inter, sans-serif"; g.textAlign = p[0] > 0 ? "left" : "right"; g.fillStyle = `rgba(240,243,248,${f})`; g.fillText(names[i], x + (p[0] > 0 ? 12 : -12), y + 4); });
+      P.map((p, i) => ({ i, p: rot(p, a) })).sort((x, y) => x.p[2] - y.p[2]).forEach(({ i, p }) => { const x = cx + p[0] * R, y = cy + p[1] * R, f = 0.35 + 0.65 * (p[2] + 1) / 2, hot = best && (best.i === i || best.j === i); S.star(g, x, y, hot ? 2.6 : 2, f, hot ? "255,170,110" : "190,208,255"); g.font = `500 12.5px ${S.ff()}`; g.textAlign = p[0] > 0 ? "left" : "right"; g.fillStyle = `rgba(240,243,248,${f})`; g.fillText(names[i], x + (p[0] > 0 ? 12 : -12), y + 4); });
     };
     cv.onpointerdown = e => { drag = { x: e.clientX, o: off }; cv.setPointerCapture(e.pointerId); }; cv.onpointermove = e => { if (drag) { off = drag.o + (e.clientX - drag.x) * 0.006; if (still.matches) frame(0); } }; cv.onpointerup = cv.onpointercancel = () => { drag = null; };
     S.loop(cv, frame);

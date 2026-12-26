@@ -15,7 +15,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%23ff8a3d'/%3E%3Cstop offset='1' stop-color='%23ff4fa3'/%3E%3C/linearGradient%3E%3C/defs%3E%3Ccircle cx='16' cy='16' r='14' fill='url(%23g)'/%3E%3Ccircle cx='16' cy='16' r='8' fill='%23060709'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@100..125,300..700&display=swap" rel="stylesheet">
 <style>
 :root{
   color-scheme:dark;
@@ -28,7 +28,7 @@
   --warn:#e6c477; --warn-ink:#e6c477; --warn-wash:rgba(230,196,119,.13);
   --c1:#ffb27a; --c2:#8fa8f0; --c3:#dfe3ea; --c4:#7f8aa3; --c5:#e5788f; --c6:#6fb7c9;
   --neutral:#4c5157; --grid:rgba(255,255,255,.065);
-  --font:"Inter",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:var(--font);
+  --font:"Archivo",system-ui,-apple-system,"Segoe UI",sans-serif; --mono:var(--font);
   --pad:clamp(16px,3.4vw,48px); --max:1360px;
 }
 *{box-sizing:border-box}
@@ -41,8 +41,10 @@ button{cursor:pointer;background:none;border:0;padding:0}
 :focus-visible{outline:1.5px solid var(--accent);outline-offset:3px;border-radius:2px}
 .num{font-variant-numeric:tabular-nums}
 b{font-weight:600}
-#sky{position:fixed;left:0;top:0;z-index:0;pointer-events:none;transition:opacity .4s}
-#app{position:relative;z-index:1}
+main{transition:transform .5s cubic-bezier(.16,.84,.28,1),filter .5s}.deep main{transform:scale(.965) translateX(-14px);filter:brightness(.7)}
+.seg button,.lg,.ibtn,.btn,.tk,.logo{transition:color .2s,border-color .25s,box-shadow .25s,transform .25s,opacity .2s}.btn:active,.seg button:active,.tabbar a:active{transform:scale(.95)}tr:hover .logo{transform:scale(1.12);border-color:rgba(255,178,122,.6);box-shadow:0 0 18px -2px var(--accent-glow)}
+#sky{transform:scale(1.12);position:fixed;left:0;top:0;z-index:0;pointer-events:none;transition:opacity .4s}
+#app{position:relative;z-index:1;overflow-x:clip}
 
 /* bovenbalk */
 .top{position:sticky;top:0;z-index:40;padding-top:env(safe-area-inset-top);border-bottom:1px solid transparent;transition:background .3s,border-color .3s}
@@ -56,7 +58,7 @@ b{font-weight:600}
 .tabs{display:flex;gap:26px}
 .tabs a{position:relative;padding:8px 0;font-size:14px;color:var(--ink-3);transition:color .2s}
 .tabs a:hover,.tabs a.active{color:var(--ink)}
-.tabs a.active::after{content:"";position:absolute;left:0;right:0;bottom:2px;height:1px;background:linear-gradient(90deg,transparent,#ffd9b5,transparent);box-shadow:0 0 10px 1px var(--accent-glow)}
+.tabs{position:relative}.tabline{position:absolute;left:0;bottom:2px;height:1px;opacity:0;transition:transform .55s cubic-bezier(.16,.84,.28,1),width .55s cubic-bezier(.16,.84,.28,1);background:linear-gradient(90deg,transparent,#ffd9b5,transparent);box-shadow:0 0 10px 1px var(--accent-glow)}
 .top-r{margin-left:auto;display:flex;align-items:center;gap:16px}
 .fresh{display:inline-flex;align-items:center;gap:8px;font-size:12.5px;color:var(--ink-3);white-space:nowrap}
 .fresh i{width:6px;height:6px;border-radius:50%;background:var(--up);box-shadow:0 0 10px var(--up)}
@@ -163,6 +165,7 @@ b{font-weight:600}
 .ev i{width:7px;height:7px;border-radius:50%;flex-shrink:0;border:1px solid var(--ink-2)}.ev-sterk i{background:var(--ink)}.ev-redelijk i{background:linear-gradient(90deg,var(--ink) 50%,transparent 50%)}
 .sc-t,.sc-v{transition:opacity .9s,transform .9s cubic-bezier(.2,.7,.2,1)}
 .js .scene:not(.in) .sc-t,.js .scene:not(.in) .sc-v{opacity:0;transform:translateY(26px)}
+.js .scene .sc-b{clip-path:inset(-30px -30px -30px -30px);transition:clip-path 1.3s cubic-bezier(.3,.1,.2,1) .15s}.js .scene:not(.in) .sc-b{clip-path:inset(-30px 100% -30px -30px)}
 .lab-nav{position:fixed;right:18px;top:50%;transform:translateY(-50%);z-index:20;display:flex;flex-direction:column}
 .lab-nav button{width:30px;height:18px;display:flex;align-items:center;justify-content:flex-end}.lab-nav button::after{content:"";width:12px;height:1px;background:var(--ink-3);transition:width .25s,background .25s}
 .lab-nav button:hover::after,.lab-nav button.on::after{width:26px;background:#ffb27a;box-shadow:0 0 8px var(--accent-glow)}
@@ -279,6 +282,11 @@ details.howto{margin-top:18px;font-size:13.5px;color:var(--ink-2)}details.howto 
 .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,20px);background:var(--ink);color:#000;padding:11px 18px;border-radius:2px;font-size:14px;font-weight:500;opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:80;max-width:calc(100vw - 32px)}.toast.on{opacity:1;transform:translate(-50%,0)}
 .tabbar{display:none}
 .sheet{position:fixed;left:12px;right:12px;bottom:calc(78px + env(safe-area-inset-bottom));z-index:55;background:#0a0b0c;border:1px solid var(--line-2);display:none}.sheet.on{display:block}.sheet a{display:block;padding:16px 18px;border-top:1px solid var(--line)}.sheet a:first-child{border-top:0}.sheet a.active{color:var(--accent-ink)}
+
+/* letter: Archivo, breed voor koppen en cijfers */
+.page-h h1,.scene h2,.ph h3,.find h3,.auth-card h1,.rp-hero .lbl,.rb .t{font-stretch:125%;font-weight:600;letter-spacing:-.025em}
+.big,.kpi .v,#ringV,.vs-big,.grade,.vak .g,.vk-chip b,.mini .v,.acc-card .v,.ctrl-t b,.gt .num{font-stretch:125%;font-weight:300;letter-spacing:-.045em}
+.brand{font-stretch:118%}.big{font-size:clamp(46px,8vw,118px)}.page-h h1{font-size:clamp(30px,4.8vw,66px)}.scene h2{font-size:clamp(26px,3.1vw,44px)}.auth-card h1{font-size:38px}.kpi .v{font-size:clamp(22px,2vw,30px)}
 
 @media (max-width:1180px){
   .tabs{gap:18px}.fresh{display:none}.lab-nav{display:none}
@@ -610,11 +618,11 @@ details.howto{margin-top:18px;font-size:13.5px;color:var(--ink-2)}details.howto 
 <div class="toast" id="toast" role="status"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-<script src="core.js?v=4"></script>
-<script src="lab.js?v=4"></script>
-<script src="logos.js?v=4"></script>
-<script src="scene.js?v=4"></script>
+<script src="core.js?v=5"></script>
+<script src="lab.js?v=5"></script>
+<script src="logos.js?v=5"></script>
+<script src="scene.js?v=5"></script>
 <script>document.documentElement.classList.add("js");{const c=document.getElementById("sky");let w=0;const d=()=>{if(innerWidth!==w){w=innerWidth;SCENE.sky(c);}};d();addEventListener("resize",d);addEventListener("scroll",()=>{const y=scrollY;c.style.opacity=Math.max(.22,1-y/700);document.querySelector(".top").classList.toggle("on",y>30);},{passive:true});}</script>
-<script src="app.js?v=4"></script>
+<script src="app.js?v=5"></script>
 </body>
 </html>

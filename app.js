@@ -429,6 +429,14 @@ const every=(a,n)=>{ const st=Math.max(1,Math.floor(a.length/n)), o=a.filter((_,
 /* =====================================================================
    HERO: je vermogen als horizon
    ===================================================================== */
+/* ---------- beweging: kort, en uit bij "verminder beweging" ---------- */
+const RM=matchMedia("(prefers-reduced-motion: reduce)"), EASE="cubic-bezier(.16,.84,.28,1)";
+function rise(els,dy=10,o={}){ if(RM.matches) return; [...els].forEach((e,i)=>e.animate([{opacity:0,transform:`translate3d(${o.dx?o.dx*(1+i*.35):0}px,${dy}px,0)`},{opacity:1,transform:"none"}],{duration:o.dur||460,delay:Math.min(i,14)*(o.step||22)+(o.delay||0),easing:EASE,fill:"backwards"})); }
+// elke keuzeknop laat de inhoud van zijn eigen blok opnieuw binnenkomen
+document.addEventListener("click",e=>{ const b=e.target.closest(".seg button,#posTable th"); if(b){ const p=b.closest(".panel"); if(!p||RM.matches) return; rise(p.querySelectorAll("tbody tr,.alist li,.lg-r"),9);
+    p.querySelectorAll(".ring circle").forEach((c,i)=>c.animate([{strokeDasharray:"0 679"},{strokeDasharray:c.getAttribute("stroke-dasharray")}],{duration:700,delay:i*32,easing:EASE,fill:"backwards"})); rise(p.querySelectorAll(".ring-m span"),6); }
+  else if(e.target.closest(".mnav button,.rk th,.rk td")) rise(document.querySelectorAll("#rpGrade span,#rpWhen,#rpLbl,#rpSub,#rpNote,#rpVakken .g,#rpVakken .f"),10); });
+
 const HERO = { r:"ALL", dep:true, bm:true, map:null, run:0 };
 function rStart(r){
   if(r==="ALL") return 0;
@@ -448,20 +456,28 @@ function heroAt(i, animate){
   const pg=$("heroGain"); pg.className=dirc(g); pg.textContent=`${seur(g)}  ${spct(p)}`;
   $("heroPeriod").textContent=`${i===LAST?R_LBL[HERO.r]:"in deze periode"}, bij ${eur(DEP[i])} inleg`;
 }
-function renderHero(){
+function renderHero(anim){
+  const to={span:LAST-rStart(HERO.r),z:HERO.r==="ALL"?0:1}, from=HERO.cur; cancelAnimationFrame(HERO.raf);
+  if(!anim||!from||RM.matches){ HERO.cur=to; return paintHero(to,1); }
+  const t0=performance.now(), f=t=>{ const p=Math.max(0,Math.min(1,(t-t0)/900)), e=p<.5?4*p*p*p:1-Math.pow(-2*p+2,3)/2, l=(a,b)=>a+(b-a)*e;
+    HERO.cur=p<1?{span:Math.exp(l(Math.log(from.span),Math.log(to.span))),z:l(from.z,to.z)}:to; paintHero(HERO.cur,Math.max(0,(p-.72)/.28)); if(p<1) HERO.raf=requestAnimationFrame(f); };
+  HERO.raf=requestAnimationFrame(f);
+}
+// c.span = aantal zichtbare dagen (mag tussen twee dagen in liggen), c.z = 0 begint bij nul, 1 zoomt in op de lijn
+function paintHero(c,lab){
   const host=$("hero"), cv=$("heroCv"), W=host.clientWidth, H=host.clientHeight; if(!W) return;
-  const small=W<760, i0=rStart(HERO.r), i1=LAST, n=i1-i0, top=H*(small?.53:.4), base=H-34, x0=small?0:0, x1=W*(small?.84:.85);
-  let vals=V.slice(i0); if(HERO.dep) vals=vals.concat(DEP.slice(i0)); if(HERO.bm) vals=vals.concat(BM.slice(i0));
-  const mx=Math.max(...vals), mn=HERO.r==="ALL"?0:Math.min(...vals), pad=HERO.r==="ALL"?0:(mx-mn)*.25;
-  const X=i=>x0+(i-i0)/Math.max(1,n)*(x1-x0), Yv=v=>base-(v-(mn-pad))/((mx-mn+pad)||1)*(base-top);
+  const small=W<760, f0=LAST-c.span, i0=Math.max(0,Math.floor(f0)), i1=LAST, n=Math.max(1,c.span), top=H*(small?.53:.4), base=H-34, x0=0, x1=W*(small?.84:.85);
+  let mx=-1e12, lo=1e12; for(let i=i0;i<=i1;i++) for(const v of [V[i],HERO.dep?DEP[i]:V[i],HERO.bm?BM[i]:V[i]]){ if(v>mx) mx=v; if(v<lo) lo=v; }
+  const mn=lo*c.z, pad=(mx-lo)*.25*c.z, X=i=>x0+(i-f0)/n*(x1-x0), Yv=v=>base-(v-(mn-pad))/((mx-mn+pad)||1)*(base-top);
   const seq=[]; for(let i=i0;i<=i1;i++) seq.push(i); const pts=a=>seq.map(i=>[X(i),Yv(a[i])]);
   const g=SCENE.fit(cv,W,H); SCENE.horizon(g,W,H,{pts:pts(V),dep:HERO.dep?pts(DEP):null,bm:HERO.bm?pts(BM):null,top,base,up:V[i1]>=DEP[i1]});
-  g.font="400 11px Inter, sans-serif"; g.fillStyle="rgba(160,166,172,.75)"; g.textAlign="left";
-  const sc=ticks(mn,mx,3); sc.t.forEach(v=>{ const y=Yv(v); if(y<top-6||y>base-10) return; g.fillText(eurK(v),x1+(small?10:58),y+4); g.fillStyle="rgba(255,255,255,.07)"; g.fillRect(0,y,W,1); g.fillStyle="rgba(160,166,172,.75)"; });
+  HERO.map={i0,i1,X,Yv,x0,x1,top,base,H}; if(lab<=0) return; g.globalAlpha=lab;
+  g.font=`400 11px ${SCENE.ff()}`; g.textAlign="left";
+  ticks(mn,mx,3).t.forEach(v=>{ const y=Yv(v); if(y<top-6||y>base-10) return; g.fillStyle="rgba(160,166,172,.75)"; g.fillText(eurK(v),x1+(small?10:58),y+4); g.fillStyle="rgba(255,255,255,.07)"; g.fillRect(0,y,W,1); }); g.fillStyle="rgba(160,166,172,.75)";
   const months=[]; { const d=dOf(i0); d.setDate(1); d.setMonth(d.getMonth()+1); while(d<=TODAY){ months.push(new Date(d)); d.setMonth(d.getMonth()+1); } }
   g.textAlign="center"; if(n>40){ const st_=Math.max(1,Math.ceil(78/((x1-x0)/Math.max(1,months.length)))); months.forEach((d,k)=>{ if(k%st_) return; const x=X(Math.round((d-START)/DAY)); if(x<30||x>x1-20) return; g.fillText(d.getMonth()===0?String(d.getFullYear()):MN[d.getMonth()],x,H-12); }); }
-  else for(let k=0;k<4;k++){ const i=Math.round(i0+n*k/4); const d=dOf(i); g.fillText(`${d.getDate()} ${MN[d.getMonth()]}`,Math.max(30,X(i)),H-12); }
-  HERO.map={i0,i1,X,Yv,x0,x1,top,base,H};
+  else for(let k=0;k<4;k++){ const i=Math.round(i0+n*k/4), d=dOf(i); g.fillText(`${d.getDate()} ${MN[d.getMonth()]}`,Math.max(30,X(i)),H-12); }
+  g.globalAlpha=1;
 }
 { const host=$("hero"), ln=$("heroLine"), dt=$("heroDot"), lab=$("scrubDate");
   const move=e=>{ const M=HERO.map; if(!M||e.target.closest(".hero-in button")) return; const b=host.getBoundingClientRect(), y=e.clientY-b.top; if(y<M.top-30){ leave(); return; }
@@ -470,7 +486,7 @@ function renderHero(){
     lab.textContent=HERO.bm?`${fD(i)}   S&P 500: ${eur(BM[i])}`:fD(i); lab.style.left=Math.max(90,Math.min(host.clientWidth-110,x))+"px"; lab.style.top=(M.base-22)+"px"; lab.classList.add("on"); heroAt(i,false); };
   const leave=()=>{ ln.style.opacity=dt.style.opacity=0; lab.classList.remove("on"); heroAt(LAST,false); };
   host.addEventListener("pointermove",move); host.addEventListener("pointerdown",move); host.addEventListener("pointerleave",leave); host.addEventListener("pointerup",e=>{ if(e.pointerType!=="mouse") leave(); }); host.addEventListener("pointercancel",leave); }
-$("rangeSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; HERO.r=b.dataset.r; $("rangeSeg").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderHero(); heroAt(LAST,false); });
+$("rangeSeg").addEventListener("click",e=>{ const b=e.target.closest("button"); if(!b) return; HERO.r=b.dataset.r; $("rangeSeg").querySelectorAll("button").forEach(x=>x.classList.toggle("on",x===b)); renderHero(true); heroAt(LAST,false); rise([$("heroGain"),$("heroPeriod")],8); });
 document.querySelectorAll(".hero .lg[data-s]").forEach(c=>c.addEventListener("click",()=>{ const k=c.dataset.s; HERO[k]=!HERO[k]; c.classList.toggle("off",!HERO[k]); c.setAttribute("aria-pressed",HERO[k]); renderHero(); }));
 
 /* ---------- lichtkrant met je posities ---------- */
@@ -829,6 +845,7 @@ function openDrawer(sym){
   dr.append(g); dr.append(h("div","eyebrow","Transacties"));
   const ul=h("ul","dlist"); PF.trades.filter(t=>t[2]===sym).reverse().forEach(([dd,b,s_,q,pr,cur,tot,fee])=>{ const li=h("li"); li.append(h("span",null,`${fDs(dd)} ${dd.slice(0,4)} · ${q>0?"Koop":"Verkoop"} ${nf(Math.abs(q),Math.abs(q)%1?4:0)} @ ${cur==="USD"?"$":"€"}${nf(pr,2)}`),h("span","num",`${eur(Math.abs(tot),2)}`)); ul.append(li); });
   dr.append(ul);
+  { const m=document.querySelector("main"); m.style.transformOrigin=`50% ${scrollY+innerHeight/2-m.offsetTop}px`; } document.body.classList.add("deep"); rise(dr.children,16,{delay:120,step:38,dur:520});
   $("scrim").classList.add("on"); dr.classList.add("on"); dr.setAttribute("aria-hidden","false");
   requestAnimationFrame(()=>drawerChart(ch,p));
 }
@@ -849,7 +866,7 @@ function drawerChart(host,p){
   host.replaceChildren(svg);
   const lg=h("div","chips"); lg.style.marginTop="10px"; [["▲ aankoop","up"],["▼ verkoop","down"]].forEach(([t,c])=>lg.append(h("span","chip "+c,t))); host.after(lg);
 }
-function closeDrawer(){ $("scrim").classList.remove("on"); $("drawer").classList.remove("on"); $("drawer").setAttribute("aria-hidden","true"); }
+function closeDrawer(){ document.body.classList.remove("deep"); $("scrim").classList.remove("on"); $("drawer").classList.remove("on"); $("drawer").setAttribute("aria-hidden","true"); }
 $("scrim").addEventListener("click",closeDrawer); document.addEventListener("keydown",e=>{ if(e.key==="Escape") closeDrawer(); });
 
 /* =====================================================================
@@ -1068,12 +1085,23 @@ function draw(){
   if(v==="toekomst") renderFuture();
 }
 function current(){ const v=location.hash.slice(1); return VIEWS.includes(v)?v:"overzicht"; }
-function route(){ const v=current();
-  document.querySelectorAll(".view").forEach(x=>x.hidden=x.dataset.view!==v);
+let shown=null, navTok=0;
+{ const l=h("i","tabline"); document.querySelector(".tabs").append(l); }
+function tabline(){ const a=document.querySelector(".tabs a.active"), l=document.querySelector(".tabline"); if(a&&l) l.style.cssText=`opacity:1;width:${a.offsetWidth}px;transform:translateX(${a.offsetLeft}px)`; }
+function swap(v){ document.querySelectorAll(".view").forEach(x=>x.hidden=x.dataset.view!==v); shown=v; window.scrollTo(0,0); draw(); }
+function route(){ const v=current(), tok=++navTok;
   const MORE=["rapport","dividend","toekomst","data"];
-  document.querySelectorAll("[data-nav]").forEach(a=>{ const on=a.dataset.nav===v||(a.dataset.nav==="meer"&&MORE.includes(v)); a.classList.toggle("active",on); a.toggleAttribute("aria-current",a.dataset.nav===v); });
-  $("sheet").classList.remove("on");
-  closeDrawer(); window.scrollTo(0,0); draw(); }
+  document.querySelectorAll("[data-nav]").forEach(a=>{ const on=a.dataset.nav===v||(a.dataset.nav==="meer"&&MORE.includes(v)); a.classList.toggle("active",on); a.toggleAttribute("aria-current",a.dataset.nav===v); }); tabline();
+  $("sheet").classList.remove("on"); closeDrawer();
+  if(!shown||shown===v||RM.matches) return swap(v);
+  // overgang: het oude scherm wijkt, de sterren schuiven mee, het nieuwe komt binnen
+  const main=document.querySelector("main"), sky=$("sky"), dir=VIEWS.indexOf(v)>VIEWS.indexOf(shown)?1:-1;
+  main.style.transformOrigin=`50% ${scrollY+innerHeight*.45-main.offsetTop}px`;
+  const out=main.animate([{opacity:1,transform:"none"},{opacity:0,transform:`translateX(${(innerWidth<760?-36:-70)*dir}px)`}],{duration:170,easing:"cubic-bezier(.5,0,.9,.4)",fill:"forwards"}); sky.animate([{transform:"scale(1.12)"},{transform:`scale(1.12) translateX(${-3.4*dir}%)`,offset:.35},{transform:"scale(1.12)"}],{duration:2200,easing:"cubic-bezier(.3,.1,.2,1)"});
+  setTimeout(()=>{ if(tok!==navTok){ out.cancel(); return; } swap(v); out.cancel(); main.style.transformOrigin=`50% ${innerHeight*.45}px`;
+    main.animate([{opacity:0},{opacity:1}],{duration:620,easing:EASE}); rise([...document.querySelector(".view:not([hidden])").children].slice(0,6),0,{dx:(innerWidth<760?36:70)*dir,dur:600,step:40}); },165);
+}
+addEventListener("resize",tabline); if(document.fonts) document.fonts.ready.then(tabline);
 window.addEventListener("hashchange",route);
 let raf=0; new ResizeObserver(()=>{ cancelAnimationFrame(raf); raf=requestAnimationFrame(draw); }).observe(document.querySelector("main"));
 $("meerBtn").addEventListener("click",e=>{ e.preventDefault(); e.stopPropagation(); $("sheet").classList.toggle("on"); });
