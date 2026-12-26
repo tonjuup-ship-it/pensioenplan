@@ -1,0 +1,13 @@
+name: Database wakker houden
+# Gratis Supabase-projecten pauzeren na ~7 dagen zonder gebruik. Dit raakt de database elke 3 dagen even aan.
+on:
+  schedule:
+    - cron: "17 6 */3 * *"
+  workflow_dispatch:
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          curl -fsS "https://libwmmhfnicwzodcnfra.supabase.co/rest/v1/pp_settings?select=user_id&limit=1" \
+            -H "apikey: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImxpYndtbWhmbmljd3pvZGNuZnJhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODUwNjYwMTksImV4cCI6MjEwMDY0MjAxOX0.rC42sKZhkUk5dVC6iECMOHm_3hTHT7FJoGAsWcAV7ro" -o /dev/null -w "status %{http_code}\n"
